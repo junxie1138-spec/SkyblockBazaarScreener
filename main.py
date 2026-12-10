@@ -127,7 +127,6 @@ def _validate_config(config: dict[str, Any]) -> None:
     number("market", "min_score", 0, 100)
     number("decisions", "medium_confidence", 0, 1)
     number("decisions", "high_confidence", 0, 1)
-    number("decisions", "high_answer_confidence", 0, 1)
     if config["decisions"]["medium_confidence"] > config["decisions"]["high_confidence"]:
         raise ValueError("decisions.medium_confidence must be <= high_confidence")
     if config["decisions"]["provider"] not in ("jev", "laya_http", "laya_local", "disabled"):

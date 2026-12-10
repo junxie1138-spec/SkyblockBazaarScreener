@@ -647,8 +647,11 @@ class ScoreEngine:
             score.decision = decision
             adjustment = 0.0
             if decision.mode == "model":
-                gate = min(decision.confidence, decision.answer_confidence, decision.sustained_probability)
-                if gate >= self.config["decisions"]["high_confidence"] and decision.answer_confidence >= self.config["decisions"]["high_answer_confidence"]:
+                # Gate on the calibrated answer confidence only. `sustained_probability` is the
+                # probability that a post-patch shift persists, not a confidence in the answer
+                # itself, so folding it into the min capped every decision at its own ~0.45.
+                gate = min(decision.confidence, decision.answer_confidence)
+                if gate >= self.config["decisions"]["high_confidence"]:
                     adjustment = decision.directional_score * gate * self.config["decisions"]["max_adjustment"]
                     if decision.regime == "high_volatility_trap":
                         adjustment = -abs(adjustment)

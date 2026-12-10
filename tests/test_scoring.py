@@ -254,6 +254,9 @@ def test_mayor_and_patch_modifiers_are_applied(config, make_product):
 
 
 def test_model_adjustment_is_confidence_gated_and_cannot_rescue_rejection(config, make_product):
+    # Pin the thresholds so this test does not move when the production tuning changes.
+    config["decisions"]["high_confidence"] = 0.9
+    config["decisions"]["medium_confidence"] = 0.6
     engine = ScoreEngine(config)
     product = make_product()
     overrides = {"items": {product.product_id: {"target_capital": 5000}}}
@@ -263,7 +266,7 @@ def test_model_adjustment_is_confidence_gated_and_cannot_rescue_rejection(config
 
     engine.apply_decisions([buy], {product.product_id: high})
 
-    assert buy.score == pytest.approx(base + 0.5 * 0.9 * 8.0)
+    assert buy.score == pytest.approx(base + 0.5 * 0.95 * 8.0)
 
     medium = Decision("demand_spike", 0.5, 0.7, 0.7, 0.7, "model", "test")
     engine.apply_decisions([sell], {product.product_id: medium})
@@ -277,6 +280,24 @@ def test_model_adjustment_is_confidence_gated_and_cannot_rescue_rejection(config
     rejected_score = rank_one(engine, rejected)[0]
     engine.apply_decisions([rejected_score], {rejected.product_id: high})
     assert rejected_score.score == 0.0
+
+
+def test_persistence_probability_does_not_veto_a_confident_decision(config, make_product):
+    config["decisions"]["high_confidence"] = 0.5
+    config["decisions"]["medium_confidence"] = 0.3
+    engine = ScoreEngine(config)
+    product = make_product()
+    overrides = {"items": {product.product_id: {"target_capital": 5000}}}
+    buy, _ = rank_one(engine, product, overrides=overrides)
+    base = buy.base_score
+    # Confidence clears the bar on its own; the persistence probability used to cap the gate
+    # below it and silently zero the adjustment.
+    decision = Decision("demand_spike", 0.4, 0.05, 0.8, 0.8, "model", "test")
+
+    engine.apply_decisions([buy], {product.product_id: decision})
+
+    assert buy.score == pytest.approx(base + 0.4 * 0.8 * 8.0)
+    assert decision.sustained_probability == pytest.approx(0.05)
 
 
 def test_candidate_ids_include_the_full_market_without_a_cap(config, make_product, make_snapshot):

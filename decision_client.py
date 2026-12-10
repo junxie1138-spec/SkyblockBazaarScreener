@@ -234,9 +234,12 @@ class DecisionClient:
         score_probabilities = _probabilities(score.get("probabilities"), SCORE_LEGEND)
         choice_answer_confidence = max(choice_probabilities.values())
         score_answer_confidence = max(score_probabilities.values())
-        n = len(REGIMES)
-        choice_confidence = _finite(choice.get("confidence"), (choice_answer_confidence - 1 / n) / (1 - 1 / n))
-        score_confidence = _finite(score.get("confidence"), score_answer_confidence)
+        # The `confidence` a typed answer carries is normalized entropy (1 - H/log k), which laya
+        # documents as uncalibrated and which never nears 1 on a multi-option question. The
+        # gating quantity is `answer_confidence` -- the calibrated max(p) a threshold is defined
+        # against -- so read that and treat the entropy field as display-only.
+        choice_confidence = _finite(choice.get("answer_confidence"), choice_answer_confidence)
+        score_confidence = _finite(score.get("answer_confidence"), score_answer_confidence)
         score_value = _finite(score.get("score"), -1.0)
         legend = score.get("legend") or list(SCORE_LEGEND)
         levels = len(legend) if isinstance(legend, (list, tuple, dict)) else len(SCORE_LEGEND)
@@ -256,11 +259,10 @@ class DecisionClient:
             directional = abs(directional)
         else:
             directional = 0.0
-        confidence = _clamp(min(choice_confidence, score_confidence, _finite(noul.get("confidence"), 1.0)))
-        answer_confidence = _clamp(min(
-            _finite(choice.get("answer_confidence"), choice_answer_confidence),
-            _finite(score.get("answer_confidence"), score_answer_confidence),
-        ))
+        confidence = _clamp(min(choice_confidence, score_confidence))
+        # Same quantity under the wire name laya reports; kept as a separate field so callers
+        # written against the calibrated name keep working.
+        answer_confidence = confidence
         return Decision(
             regime=regime,
             directional_score=_clamp(directional, -1, 1),

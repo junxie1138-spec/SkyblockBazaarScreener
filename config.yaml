@@ -115,9 +115,11 @@ decisions:
   model: "${LAYA_MODEL:-typed-decisions}"
   timeout_seconds: 10.0
   concurrency: 4
-  high_confidence: 0.85
-  medium_confidence: 0.60
-  high_answer_confidence: 0.65
+  # Both thresholds are on laya's calibrated answer confidence (the top probability of the
+  # regime and score answers) -- not the normalized-entropy `confidence`, which never nears 1.
+  # Calibrated against live candidates: observed 0.24-0.31, median 0.30.
+  high_confidence: 0.30
+  medium_confidence: 0.26
   max_items_per_tick: 8
   cache_ttl_seconds: 300
   max_adjustment: 8.0

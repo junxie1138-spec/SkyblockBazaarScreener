@@ -220,7 +220,7 @@ class Dashboard:
             decision_lines.append(
                 f"{score.item_id}: {decision.regime} dir={decision.directional_score:+.2f} "
                 f"sustain={decision.sustained_probability:.0%} conf={decision.confidence:.0%} "
-                f"answer={decision.answer_confidence:.0%} [{decision.provider}] patch={score.patch_adjustment:+.1f}"
+                f"[{decision.provider}] patch={score.patch_adjustment:+.1f}"
             )
             if len(decision_lines) >= 6:
                 break

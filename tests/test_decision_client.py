@@ -75,16 +75,21 @@ def test_build_state_uses_normalized_bid_and_ask(config, make_product):
     assert state["market"]["sell_offer_fill_rate_per_hour"] == 50.0
 
 
-def test_parse_typed_answer_keeps_confidence_and_answer_confidence_separate(config, make_product):
+def test_parse_uses_calibrated_answer_confidence_not_entropy(config, make_product):
     client = DecisionClient(config)
     context = make_context(make_product())
+    answer = typed_answer()
+    # `confidence` is laya's normalized entropy: it stays near zero on a multi-option question
+    # even when the calibrated answer confidence is healthy, so it must gate nothing.
+    answer["answers"]["regime"]["confidence"] = 0.01
+    answer["answers"]["direction"]["confidence"] = 0.01
 
-    decision = client._parse_answer(typed_answer(), client.build_state(context))
+    decision = client._parse_answer(answer, client.build_state(context))
 
     assert decision.regime == "demand_spike"
     assert decision.directional_score == pytest.approx(0.5)
     assert decision.sustained_probability == pytest.approx(0.9)
-    assert decision.confidence == pytest.approx(0.95)
+    assert decision.confidence == pytest.approx(0.9)
     assert decision.answer_confidence == pytest.approx(0.9)
     assert decision.mode == "model"
 
@@ -117,6 +122,7 @@ def test_parse_laya_zero_based_score_payload(config, make_product):
     decision = client._parse_answer(answer, client.build_state(context))
 
     assert decision.directional_score == pytest.approx(0.6)
+    assert decision.confidence == pytest.approx(0.7)
     assert decision.answer_confidence == pytest.approx(0.7)
 
 
