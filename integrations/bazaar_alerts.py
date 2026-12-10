@@ -131,6 +131,25 @@ def _details_by_key(payload):
     return details
 
 
+def _copy_chip(price):
+    """A clickable chat chip that puts the price on the clipboard.
+
+    Emitted after the plain alert so a rejected component can never hide the alert
+    itself.
+    """
+    component = {
+        "text": f"[copy {price}]",
+        "color": "aqua",
+        "underlined": True,
+        "click_event": {"action": "copy_to_clipboard", "value": price},
+        "hover_event": {"action": "show_text", "value": f"Click to copy {price}"},
+    }
+    try:
+        minescript.echo_json(component)
+    except Exception:
+        pass
+
+
 def _announce_alert(line, details):
     global _last_suggestion
     words = line.split()
@@ -149,7 +168,10 @@ def _announce_alert(line, details):
         suffix = f" | relist {price}"
         if _copy_to_clipboard(price):
             suffix += " (copied)"
-    _echo(f"[Bazaar] {line}{suffix}", "red")
+        _echo(f"[Bazaar] {line}{suffix}", "red")
+        _copy_chip(price)
+        return
+    _echo(f"[Bazaar] {line}", "red")
 
 
 def _alert_lines(payload):
