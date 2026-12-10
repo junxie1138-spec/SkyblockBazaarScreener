@@ -79,7 +79,7 @@ baskets:
       momentum: 0.35
     market:
       # Speculative positions: fewer, larger, and tolerant of a slow or wide market.
-      principal: 100000000
+      principal: 8000000
       min_volume_24h: 300
       min_flip_roi_pct: 0.02
       min_roi_pct: 0.01
