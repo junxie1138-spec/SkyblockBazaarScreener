@@ -1,0 +1,23 @@
+[
+  {
+    "item_id": "ENCHANTED_HONEYCOMB",
+    "side": "BUY",
+    "price": 15980.0,
+    "quantity": 16,
+    "enabled": true
+  },
+  {
+    "item_id": "ENCHANTED_HONEYCOMB",
+    "side": "SELL",
+    "price": 14500.0,
+    "quantity": 16,
+    "enabled": true
+  },
+  {
+    "item_id": "TARANTULA_WEB",
+    "side": "BUY",
+    "price": 1210.0,
+    "quantity": 64,
+    "enabled": false
+  }
+]

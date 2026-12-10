@@ -1,0 +1,14 @@
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+.venv-laya/
+.impeccable/
+models/
+data/
+*.sqlite
+*.sqlite-*
+*.csv
+.env
+*.log

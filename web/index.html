@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Bazaar Screener</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M6 7v18M16 4v24M26 10v14" />
+          <path d="M3 12h6M13 21h6M23 15h6" />
+        </svg>
+        <div>
+          <h1>Bazaar Screener</h1>
+          <p>Deterministic market analysis</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="connection" class="connection" data-state="connecting">Connecting</span>
+        <button id="refresh-button" class="button button-secondary" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="status-strip" aria-label="Market status">
+        <div class="status-item">
+          <span>Market items</span>
+          <strong id="market-items">—</strong>
+        </div>
+        <div class="status-item">
+          <span>Eligible now</span>
+          <strong id="eligible-items">—</strong>
+        </div>
+        <div class="status-item">
+          <span>Warming</span>
+          <strong id="warming-items">—</strong>
+        </div>
+        <div class="status-item status-item-wide">
+          <span>Full-market ETA</span>
+          <strong id="market-eta">Waiting for first poll</strong>
+        </div>
+        <div class="status-item">
+          <span>Snapshot age</span>
+          <strong id="snapshot-age">—</strong>
+        </div>
+        <div class="status-item">
+          <span>Decision engine</span>
+          <strong id="decision-engine">Starting</strong>
+        </div>
+      </section>
+
+      <div id="error-banner" class="error-banner" role="alert" hidden></div>
+
+      <div class="workspace">
+        <section class="panel results-panel" aria-labelledby="results-heading">
+          <div class="panel-header">
+            <div>
+              <h2 id="results-heading">Live opportunities</h2>
+              <p id="results-subtitle">Waiting for the first market snapshot.</p>
+            </div>
+            <div class="result-controls">
+              <div class="segmented" role="group" aria-label="Filter by side">
+                <button type="button" data-side="ALL" aria-pressed="true">All</button>
+                <button type="button" data-side="BUY" aria-pressed="false">Buy</button>
+                <button type="button" data-side="SELL" aria-pressed="false">Sell</button>
+              </div>
+              <label class="search-field">
+                <span class="sr-only">Search items</span>
+                <input id="item-search" type="search" placeholder="Search items" autocomplete="off">
+              </label>
+            </div>
+          </div>
+
+          <p id="table-hint" class="table-hint">Scroll sideways for fill time and safety.</p>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="results-heading">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="item">Item <span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+                  <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="side">Side <span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+                  <th scope="col" class="numeric" aria-sort="descending"><button type="button" class="sort-button active" data-sort="score">Score <span class="sort-arrow" aria-hidden="true">↓</span></button></th>
+                  <th scope="col" class="numeric" aria-sort="none"><button type="button" class="sort-button" data-sort="qty">Qty <span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+                  <th scope="col" class="numeric" aria-sort="none"><button type="button" class="sort-button" data-sort="entry">Entry <span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+                  <th scope="col" class="numeric" aria-sort="none"><button type="button" class="sort-button" data-sort="exit">Exit <span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+                  <th scope="col" class="numeric" aria-sort="none"><button type="button" class="sort-button" data-sort="capital">Capital <span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+                  <th scope="col" class="numeric" aria-sort="none"><button type="button" class="sort-button" data-sort="net_profit">Net profit <span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+                  <th scope="col" class="numeric" aria-sort="none"><button type="button" class="sort-button" data-sort="roi">ROI <span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+                  <th scope="col" class="numeric" aria-sort="none"><button type="button" class="sort-button" data-sort="fill">Est. fill <span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+                  <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="safety">Safety <span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+                </tr>
+              </thead>
+              <tbody id="opportunity-rows"></tbody>
+            </table>
+          </div>
+
+          <div id="empty-state" class="empty-state" hidden>
+            <strong>No eligible flips match these thresholds.</strong>
+            <span>Lower the minimum profit, volume, ROI, or spread limit in Parameters.</span>
+          </div>
+
+          <div class="secondary-grid">
+            <section aria-labelledby="buy-heading">
+              <div class="section-heading">
+                <h3 id="buy-heading">Buy-order entries</h3>
+                <span>Passive buy depth</span>
+              </div>
+              <ol id="buy-list" class="rank-list"></ol>
+            </section>
+            <section aria-labelledby="sell-heading">
+              <div class="section-heading">
+                <h3 id="sell-heading">Sell-offer exits</h3>
+                <span>Passive sell depth</span>
+              </div>
+              <ol id="sell-list" class="rank-list"></ol>
+            </section>
+          </div>
+
+          <section class="alerts-section" aria-labelledby="alerts-heading">
+            <div class="section-heading">
+              <h3 id="alerts-heading">Watchlist alerts</h3>
+              <span>This session</span>
+            </div>
+            <ul id="alert-list" class="alert-list"></ul>
+          </section>
+        </section>
+
+        <aside class="panel settings-panel" aria-labelledby="settings-heading">
+          <form id="settings-form">
+            <div class="panel-header settings-header">
+              <div>
+                <h2 id="settings-heading">Parameters</h2>
+                <p>Saved to config.yaml and applied to the running engine.</p>
+              </div>
+              <button id="save-button" class="button button-primary" type="submit" disabled>Save</button>
+            </div>
+
+            <details open>
+              <summary>Screening</summary>
+              <div class="field-grid">
+                <label>
+                  <span>Minimum profit / flip</span>
+                  <input name="min_net_profit_per_flip" type="number" min="0" step="100000" inputmode="decimal">
+                  <small>Minimum eligible profit per round trip.</small>
+                </label>
+                <label>
+                  <span>Minimum volume / day</span>
+                  <input name="min_volume_24h" type="number" min="0" step="1" inputmode="decimal">
+                  <small>Weekly proxy unless external 24h history is available.</small>
+                </label>
+                <label>
+                  <span>Minimum ROI</span>
+                  <div class="input-suffix">
+                    <input name="min_roi_pct" type="number" min="0" max="1000" step="0.01" inputmode="decimal">
+                    <span>%</span>
+                  </div>
+                </label>
+                <label>
+                  <span>Maximum spread</span>
+                  <div class="input-suffix">
+                    <input name="max_spread_pct" type="number" min="0" max="1000" step="0.01" inputmode="decimal">
+                    <span>%</span>
+                  </div>
+                </label>
+                <label>
+                  <span>Minimum score</span>
+                  <input name="min_score" type="number" min="0" max="100" step="1" inputmode="numeric">
+                  <small>Only show opportunities at or above this score.</small>
+                </label>
+                <label>
+                  <span>Minimum profit / unit</span>
+                  <input name="min_net_profit_per_unit" type="number" min="0" step="0.1" inputmode="decimal">
+                </label>
+              </div>
+            </details>
+
+            <details open>
+              <summary>Position sizing</summary>
+              <div class="field-grid">
+                <label>
+                  <span>Target capital / item</span>
+                  <input name="target_capital_per_item" type="number" min="1" step="1" inputmode="decimal">
+                  <small>Minimum position size; final quantity uses the safe liquidity cap.</small>
+                </label>
+                <label class="checkbox-label">
+                  <input name="unlimited_capital" type="checkbox">
+                  <span>Unlimited capital</span>
+                </label>
+                <label>
+                  <span>Maximum capital / item</span>
+                  <input name="max_capital_per_item" type="number" min="1" step="1" inputmode="decimal">
+                  <small>Optional coin cap; safe liquidity still applies.</small>
+                </label>
+              </div>
+            </details>
+
+            <details open>
+              <summary>Scoring weights</summary>
+              <div class="weight-grid" id="weight-fields"></div>
+              <div class="weight-total">
+                <span>Total weight</span>
+                <strong id="weight-total">100%</strong>
+                <button id="normalize-button" class="button button-quiet" type="button">Normalize to 100%</button>
+              </div>
+            </details>
+
+            <details open>
+              <summary>Runtime</summary>
+              <div class="field-grid">
+                <label>
+                  <span>Poll interval</span>
+                  <div class="input-suffix">
+                    <input name="poll_interval_seconds" type="number" min="1" max="3600" step="1" inputmode="numeric">
+                    <span>sec</span>
+                  </div>
+                </label>
+                <label>
+                  <span>Display limit</span>
+                  <input name="display_top_n" type="number" min="1" max="100" step="1" inputmode="numeric">
+                  <small>Top items shown per list.</small>
+                </label>
+              </div>
+            </details>
+
+            <div id="settings-message" class="settings-message" role="status" aria-live="polite"></div>
+          </form>
+        </aside>
+      </div>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>

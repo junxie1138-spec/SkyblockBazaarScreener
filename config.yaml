@@ -1,0 +1,140 @@
+app:
+  poll_interval_seconds: 20
+  request_timeout_seconds: 12
+  max_retries: 3
+  user_agent: SkyblockBazaarScreener/0.1 (+local deterministic market analysis)
+  log_level: INFO
+  dashboard_refresh_seconds: 2
+  display_top_n: 10
+  max_snapshot_age_seconds: 120
+
+source:
+  bazaar_url: https://api.hypixel.net/v2/skyblock/bazaar
+  election_url: https://api.hypixel.net/v2/resources/skyblock/election
+  api_key: "${HYPIXEL_API_KEY:-}"
+
+market:
+  tax_rate: 0.0125
+  # Minimum position size; final quantity scales to the safe liquidity cap.
+  target_capital_per_item: 100000
+  max_capital_per_item: null
+  min_volume_24h: 500
+  min_net_profit_per_unit: 1.0
+  # Eligibility threshold; recommendations size above this to the safe liquidity cap.
+  min_net_profit_per_flip: 5400000.0
+  min_roi_pct: 0.005
+  max_spread_pct: 0.45
+  # Only show opportunities at or above this normalized score.
+  min_score: 60.0
+
+filters:
+  min_baseline_points: 8
+  spike_robust_z: 4.5
+  spike_volume_ratio_max: 1.25
+  wall_concentration_ratio: 0.72
+  wall_min_amount: 128
+  wall_max_backing_units: 128
+  wall_max_orders: 2
+  wide_spread_pct: 0.25
+  wide_spread_fill_rate_max: 5.0
+  max_recent_velocity_multiplier: 10.0
+
+weights:
+  margin: 0.22
+  velocity: 0.20
+  liquidity: 0.16
+  turnover: 0.14
+  depth_competition: 0.12
+  floor_safety: 0.08
+  time_of_day: 0.04
+  momentum: 0.04
+
+scoring:
+  target_net_profit_per_unit: 250.0
+  target_fill_rate_per_hour: 250.0
+  target_depth_units: 512
+  target_turnover_minutes: 60
+  max_fill_minutes: 120
+  ideal_competitors_min: 2
+  ideal_competitors_max: 8
+  competition_hard_max: 100
+  recent_velocity_blend: 0.35
+  momentum_lookback_hours: 24
+  momentum_scale_pct: 0.05
+  floor_safe_loss_pct: 0.015
+  floor_watch_loss_pct: 0.05
+  wide_spread_penalty: 15
+  concentration_penalty: 12
+  volatility_penalty: 10
+  competition_penalty: 8
+  low_volume_penalty: 8
+  decision_max_adjustment: 8.0
+  deterministic_patch_max_adjustment: 5.0
+  # UTC hourly player-activity multipliers; replaced partially by real history when available.
+  hourly_activity_multipliers: [0.75, 0.65, 0.55, 0.50, 0.48, 0.52, 0.62, 0.75, 0.90, 1.00, 1.10, 1.20, 1.30, 1.35, 1.30, 1.25, 1.20, 1.15, 1.10, 1.05, 1.00, 0.95, 0.90, 0.82]
+
+history:
+  database_path: data/bazaar_history.sqlite
+  retention_days: 14
+  lookback_hours: 72
+  csv_export_path: data/bazaar_history.csv
+  external_adapter: coflnet
+  coflnet_base_url: https://sky.coflnet.com/api/bazaar
+  external_refresh_minutes: 30
+  external_max_items: 10
+  external_request_delay_seconds: 1.1
+  external_timeout_seconds: 10
+
+mayors:
+  enabled: true
+  auto_refresh: true
+  refresh_interval_minutes: 360
+  upcoming_weight: 0.35
+  # Non-empty lists override the election API. Names are matched case-insensitively.
+  active_override: []
+  upcoming_override: []
+  # Heuristic demand modifiers, not guarantees of in-game perk effects. Tune to your strategy.
+  category_multipliers:
+    Derpy: {all: 1.02}
+    Cole: {mining: 1.08}
+    Marina: {fishing: 1.08}
+    Paul: {dungeons: 1.05, combat: 1.02}
+    Aatrox: {slayer: 1.08, combat: 1.04}
+    Jerry: {all: 1.01}
+    Finnegan: {farming: 1.08}
+    Diana: {pets: 1.04, dungeons: 1.02}
+    Diaz: {all: 1.01}
+
+decisions:
+  # Start the local typed-decisions server with start_laya.cmd.
+  enabled: true
+  # jev | laya_http | laya_local | disabled
+  provider: laya_http
+  base_url: "${LAYA_BASE_URL:-http://127.0.0.1:8000}"
+  api_key: "${LAYA_API_KEY:-}"
+  model: "${LAYA_MODEL:-typed-decisions}"
+  timeout_seconds: 10.0
+  concurrency: 4
+  high_confidence: 0.85
+  medium_confidence: 0.60
+  high_answer_confidence: 0.65
+  max_items_per_tick: 8
+  cache_ttl_seconds: 300
+  max_adjustment: 8.0
+  # Jev and laya-serve both expose POST /v1/systemone.
+  endpoint: /v1/systemone
+  # Laya local checkpoints must already exist locally; no implicit downloads.
+  laya_module: laya
+  laya_checkpoint: "${LAYA_CHECKPOINT:-}"
+
+discord:
+  enabled: false
+  webhook_url: "${DISCORD_WEBHOOK_URL:-}"
+  cooldown_seconds: 300
+  price_tolerance: 0.1
+  request_timeout_seconds: 8
+  alert_on_tie_depth_change: false
+
+paths:
+  watchlist: watchlist.json
+  overrides: overrides.json
