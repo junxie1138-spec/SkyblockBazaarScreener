@@ -319,3 +319,14 @@ async def test_web_dashboard_tracks_and_untracks_items(config, make_product):
         assert payload["tracked"] == []
     finally:
         await dashboard.stop()
+
+
+def test_suggested_relist_price_steps_past_the_new_best():
+    from types import SimpleNamespace
+
+    from web_dashboard import _suggest_price
+
+    assert _suggest_price(SimpleNamespace(kind="OUTBID", new_best_price=14508.3)) == 14508.4
+    assert _suggest_price(SimpleNamespace(kind="UNDERCUT", new_best_price=1180.0)) == 1179.9
+    assert _suggest_price(SimpleNamespace(kind="UNDERCUT", new_best_price=0.05)) == 0.1
+    assert _suggest_price(SimpleNamespace(kind="OUTBID", new_best_price=0)) is None

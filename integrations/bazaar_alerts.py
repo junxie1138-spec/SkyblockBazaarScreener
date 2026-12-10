@@ -13,6 +13,7 @@ server, so nothing is sent to Hypixel:
     !bazaar fast|medium|long  top picks for one board
     !bazaar tracked           the items you starred in the dashboard
     !bazaar alerts            the alerts seen this session
+    !bazaar copy              re-copy the last suggested relist price
     !bazaar stop              stop the script
 
 Stop it with `\\killjob` too, or `!bazaar stop` from chat.
@@ -20,6 +21,8 @@ Stop it with `\\killjob` too, or `!bazaar stop` from chat.
 
 import json
 import queue
+import re
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -36,6 +39,7 @@ OFFLINE_REPEAT_SECONDS = 60.0
 _seen_alerts = {}
 _recent_alerts = []
 _last_poll_stamp = None
+_last_suggestion = None
 _offline_since = 0.0
 _offline_warned = False
 
@@ -90,6 +94,62 @@ def _fetch():
             return json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, OSError, ValueError):
         return None
+
+
+def _copy_to_clipboard(text):
+    """Put a paste-ready price on the Windows clipboard; False if that fails."""
+    try:
+        completed = subprocess.run(
+            ["clip"], input=text, text=True, timeout=3, creationflags=0x08000000
+        )
+        return completed.returncode == 0
+    except Exception:
+        return False
+
+
+def _suggest_from_text(line):
+    """Fallback for older payloads: derive the relist price from the alert text."""
+    match = re.search(r"->\s*([\d,]+(?:\.\d+)?)", line)
+    if match is None:
+        return None
+    try:
+        best = float(match.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    if "UNDERCUT" in line:
+        return max(round(best - 0.1, 1), 0.1)
+    return round(best + 0.1, 1)
+
+
+def _details_by_key(payload):
+    details = {}
+    for detail in payload.get("alert_details") or []:
+        if not isinstance(detail, dict):
+            continue
+        key = (detail.get("side"), detail.get("item_id"), detail.get("kind"))
+        details[key] = detail
+    return details
+
+
+def _announce_alert(line, details):
+    global _last_suggestion
+    words = line.split()
+    key = (words[0] if words else None, words[1].rstrip(":") if len(words) > 1 else None,
+           "UNDERCUT" if "UNDERCUT" in line else "OUTBID")
+    suggestion = None
+    detail = details.get(key)
+    if isinstance(detail, dict):
+        suggestion = detail.get("suggested_price")
+    if suggestion is None:
+        suggestion = _suggest_from_text(line)
+    suffix = ""
+    if suggestion:
+        _last_suggestion = float(suggestion)
+        price = f"{float(suggestion):.1f}"
+        suffix = f" | relist {price}"
+        if _copy_to_clipboard(price):
+            suffix += " (copied)"
+    _echo(f"[Bazaar] {line}{suffix}", "red")
 
 
 def _alert_lines(payload):
@@ -171,6 +231,14 @@ def _handle_command(message, payload):
         for line in _tracked_lines(payload):
             _echo(line, "yellow")
         return True
+    if command == "copy":
+        if _last_suggestion is None:
+            _echo("No relist price to copy yet.", "gray")
+        elif _copy_to_clipboard(f"{_last_suggestion:.1f}"):
+            _echo(f"Copied {_last_suggestion:.1f}", "aqua")
+        else:
+            _echo("Could not reach the clipboard.", "red")
+        return True
     if command in ("alerts", "history"):
         if not _recent_alerts:
             _echo("No outbid alerts yet this session.", "gray")
@@ -178,7 +246,7 @@ def _handle_command(message, payload):
             _echo(line, "yellow")
         return True
     if command in ("help", "?"):
-        _echo("!bazaar | !bazaar fast|medium|long | !bazaar alerts | !bazaar stop", "gray")
+        _echo("!bazaar | !bazaar fast|medium|long | !bazaar tracked | !bazaar alerts | !bazaar copy | !bazaar stop", "gray")
         return True
     _echo(f"Unknown option: {command}", "red")
     return True
@@ -214,9 +282,10 @@ def main():
                         _offline_warned = False
                         _echo("Bazaar alert feed back online.", "green")
                     payload = fresh
+                    details = _details_by_key(fresh)
                     for line in _alert_lines(fresh):
                         _recent_alerts.append(line)
-                        _echo(f"[Bazaar] {line}", "red")
+                        _announce_alert(line, details)
                         _beep()
             try:
                 event = events.get(block=True, timeout=0.25)

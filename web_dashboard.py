@@ -36,6 +36,19 @@ def _finite(value: float) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def _suggest_price(alert: Any) -> float | None:
+    """The price that puts you back on top: beat a buy bid, undercut a sell offer.
+
+    Bazaar ticks by 0.1 coins, so step just past the new best and round to the grid.
+    """
+    best = float(getattr(alert, "new_best_price", 0) or 0)
+    if best <= 0:
+        return None
+    if getattr(alert, "kind", "") == "OUTBID":
+        return round(best + 0.1, 1)
+    return max(round(best - 0.1, 1), 0.1)
+
+
 def _score_payload(score: FlipScore) -> dict[str, Any]:
     return {
         "item_id": score.item_id,
@@ -222,6 +235,17 @@ class WebDashboard:
             f"{alert.side} {alert.item_id}: {alert.kind} {alert.my_price:,.2f} -> {alert.new_best_price:,.2f}"
             for alert in alerts
         ][-8:]
+        alert_details = [
+            {
+                "side": alert.side,
+                "item_id": alert.item_id,
+                "kind": alert.kind,
+                "my_price": alert.my_price,
+                "new_best_price": alert.new_best_price,
+                "suggested_price": _suggest_price(alert),
+            }
+            for alert in alerts
+        ][-8:]
         self._startup_error = None
         self._payload = {
             "status": {
@@ -251,6 +275,7 @@ class WebDashboard:
             "tracked": self._tracked_payloads(),
             "tracked_ids": sorted(self._tracked),
             "alerts": alert_lines,
+            "alert_details": alert_details,
             "config": self._editable_config(),
             "server_time": now.isoformat(),
         }
@@ -352,6 +377,7 @@ class WebDashboard:
             "tracked": [],
             "tracked_ids": [],
             "alerts": [],
+            "alert_details": [],
             "config": self._editable_config(),
             "server_time": datetime.now(timezone.utc).isoformat(),
         }
