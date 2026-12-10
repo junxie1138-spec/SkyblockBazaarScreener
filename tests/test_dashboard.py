@@ -22,7 +22,7 @@ def test_narrow_dashboard_stacks_score_panels(config, make_product):
     scores = ScoreEngine(config).rank(
         snapshot,
         pd.DataFrame(),
-        {"items": {product.product_id: {"target_capital": 5000}}},
+        {"items": {product.product_id: {"target_capital": 1_000_000}}},
         MayorState((), (), "test"),
         [product.product_id],
         now,
@@ -157,7 +157,7 @@ def test_recommendation_table_shows_trade_plan_once_per_item(config, make_produc
     scores = ScoreEngine(config).rank(
         snapshot,
         pd.DataFrame(),
-        {"items": {product.product_id: {"target_capital": 5000}}},
+        {"items": {product.product_id: {"target_capital": 1_000_000}}},
         MayorState((), (), "test"),
         [product.product_id],
         now,

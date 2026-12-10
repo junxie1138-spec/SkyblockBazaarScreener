@@ -110,6 +110,8 @@ async def test_web_dashboard_publishes_one_board_per_basket(config, make_product
         assert payload["default_basket"] == "fast"
         assert payload["baskets"]["long"]["label"] == "Long"
         assert payload["baskets"]["long"]["horizon"] == "days"
+        assert payload["baskets"]["long"]["principal"] == 100_000_000
+        assert payload["baskets"]["fast"]["principal"] == 8_000_000
         assert payload["baskets"]["fast"]["eligible_items"] == 1
         # The flat keys stay as the default board so older clients keep working.
         assert payload["buy"] == payload["baskets"]["fast"]["buy"]
@@ -228,7 +230,7 @@ async def test_web_dashboard_applies_valid_config_and_rejects_invalid_weights(co
         async with ClientSession() as session:
             async with session.post(
                 f"{base}/api/config",
-                json={"app": {"poll_interval_seconds": 30}, "market": {"min_net_profit_per_flip": 6_000_000}},
+                json={"app": {"poll_interval_seconds": 30}, "market": {"min_flip_roi_pct": 0.06}},
             ) as response:
                 payload = await response.json()
                 assert response.status == 200

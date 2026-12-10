@@ -15,13 +15,15 @@ source:
 
 market:
   tax_rate: 0.0125
-  # Minimum position size; final quantity scales to the safe liquidity cap.
-  target_capital_per_item: 100000
+  # Capital you are willing to put into one basket. Every recommendation in that basket is
+  # sized to this principal (then capped by book depth and fill time), so the quantity shown is
+  # what this much money buys. Override per basket below.
+  principal: 8000000
   max_capital_per_item: null
   min_volume_24h: 500
   min_net_profit_per_unit: 1.0
-  # Eligibility threshold; recommendations size above this to the safe liquidity cap.
-  min_net_profit_per_flip: 5400000.0
+  # A flip must return this share of the principal, so the bar scales with the budget.
+  min_flip_roi_pct: 0.03
   min_roi_pct: 0.005
   max_spread_pct: 0.45
   # Only show opportunities at or above this normalized score.
@@ -49,9 +51,8 @@ baskets:
       momentum: 0.09
     market:
       # Bigger tickets, and a slower exit is allowed to be worth the wait.
-      target_capital_per_item: 300000
+      principal: 30000000
       min_volume_24h: 800
-      min_net_profit_per_flip: 6000000.0
       max_spread_pct: 0.35
     scoring:
       target_net_profit_per_unit: 600.0
@@ -78,9 +79,9 @@ baskets:
       momentum: 0.35
     market:
       # Speculative positions: fewer, larger, and tolerant of a slow or wide market.
-      target_capital_per_item: 500000
+      principal: 100000000
       min_volume_24h: 300
-      min_net_profit_per_flip: 12000000.0
+      min_flip_roi_pct: 0.02
       min_roi_pct: 0.01
       max_spread_pct: 0.60
     filters:

@@ -43,17 +43,20 @@ EDITABLE_CONFIG_SPEC = {
         "display_top_n": (1, 100, True, False),
     },
     "market": {
-        "target_capital_per_item": (1, None, False, False),
+        "principal": (1, None, False, False),
         "max_capital_per_item": (1, None, False, True),
         "min_volume_24h": (0, None, False, False),
         "min_net_profit_per_unit": (0, None, False, False),
-        "min_net_profit_per_flip": (0, None, False, False),
+        "min_flip_roi_pct": (0, 1, False, False),
         "min_roi_pct": (0, 10, False, False),
         "max_spread_pct": (0, 10, False, False),
         "min_score": (0, 100, False, False),
     },
     "weights": {key: (0, 1, False, False) for key in EXPECTED_WEIGHTS},
 }
+
+# Per-basket overrides the dashboard may edit; everything else stays a config.yaml decision.
+EDITABLE_BASKET_FIELDS = {"principal": (1, None, False, False)}
 
 
 def _expand_env(value: Any) -> Any:
@@ -96,6 +99,20 @@ def load_config(path: str | Path) -> dict[str, Any]:
 def _validate_config(config: dict[str, Any]) -> None:
     if not math.isclose(sum(float(value) for value in config["weights"].values()), 1.0, abs_tol=1e-6):
         raise ValueError("scoring weights must sum to 1.0")
+    for name, spec in (config.get("baskets") or {}).items():
+        if not isinstance(spec, dict):
+            raise ValueError(f"baskets.{name} must be an object")
+        weights = {**config["weights"], **(spec.get("weights") or {})}
+        if set(weights) != set(config["weights"]):
+            raise ValueError(f"baskets.{name}.weights must cover the supported components")
+        if not math.isclose(sum(float(value) for value in weights.values()), 1.0, abs_tol=1e-6):
+            raise ValueError(f"baskets.{name}.weights must sum to 1.0")
+        market = {**config["market"], **(spec.get("market") or {})}
+        principal = float(market.get("principal", 0))
+        if not math.isfinite(principal) or principal < 1:
+            raise ValueError(f"baskets.{name}.market.principal is outside its allowed range")
+        if float(market["min_flip_roi_pct"]) < 0:
+            raise ValueError(f"baskets.{name}.market.min_flip_roi_pct is outside its allowed range")
 
     def number(section: str, key: str, minimum: float, maximum: float | None = None) -> float:
         value = float(config[section][key])
@@ -113,15 +130,15 @@ def _validate_config(config: dict[str, Any]) -> None:
     if isinstance(display_top_n, bool) or not math.isfinite(display_number) or not display_number.is_integer() or not 1 <= int(display_number) <= 100:
         raise ValueError("app.display_top_n must be an integer from 1 to 100")
     number("market", "tax_rate", 0, 0.10)
-    number("market", "target_capital_per_item", 1)
+    number("market", "principal", 1)
     max_capital = config["market"]["max_capital_per_item"]
     if max_capital is not None:
         number("market", "max_capital_per_item", 1)
-        if max_capital < config["market"]["target_capital_per_item"]:
-            raise ValueError("market.max_capital_per_item must be >= target_capital_per_item")
+        if max_capital < config["market"]["principal"]:
+            raise ValueError("market.max_capital_per_item must be >= market.principal")
     number("market", "min_volume_24h", 0)
     number("market", "min_net_profit_per_unit", 0)
-    number("market", "min_net_profit_per_flip", 0)
+    number("market", "min_flip_roi_pct", 0, 1)
     number("market", "min_roi_pct", 0, 10)
     number("market", "max_spread_pct", 0, 10)
     number("market", "min_score", 0, 100)
@@ -149,6 +166,12 @@ def normalize_config_updates(config: dict[str, Any], updates: Any) -> dict[str, 
     candidate = deepcopy(config)
     normalized: dict[str, dict[str, Any]] = {}
     for section, values in updates.items():
+        if section == "baskets":
+            normalized["baskets"] = _normalize_basket_updates(config, values)
+            for name, spec in normalized["baskets"].items():
+                basket = candidate.setdefault("baskets", {}).setdefault(name, {})
+                basket["market"] = {**(basket.get("market") or {}), **spec["market"]}
+            continue
         if section not in EDITABLE_CONFIG_SPEC:
             raise ValueError(f"config section is not editable: {section}")
         if not isinstance(values, dict):
@@ -180,6 +203,35 @@ def normalize_config_updates(config: dict[str, Any], updates: Any) -> dict[str, 
             candidate[section][key] = number
             normalized[section][key] = number
     _validate_config(candidate)
+    return normalized
+
+
+def _normalize_basket_updates(config: dict[str, Any], values: Any) -> dict[str, dict[str, dict[str, Any]]]:
+    """Validate per-basket edits and return them in the shape config.yaml stores them."""
+    if not isinstance(values, dict):
+        raise ValueError("config section must be an object: baskets")
+    baskets = config.get("baskets") or {}
+    normalized: dict[str, dict[str, dict[str, Any]]] = {}
+    for name, spec in values.items():
+        if name not in baskets:
+            raise ValueError(f"unknown basket: {name}")
+        if not isinstance(spec, dict):
+            raise ValueError(f"basket config must be an object: {name}")
+        unknown = set(spec) - set(EDITABLE_BASKET_FIELDS)
+        if unknown:
+            raise ValueError(f"config fields are not editable: baskets.{name}.{sorted(unknown)[0]}")
+        normalized[name] = {"market": {}}
+        for key, value in spec.items():
+            minimum, maximum, integer, nullable = EDITABLE_BASKET_FIELDS[key]
+            if isinstance(value, bool):
+                raise ValueError(f"baskets.{name}.{key} must be a number")
+            try:
+                number = float(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"baskets.{name}.{key} must be a number") from exc
+            if not math.isfinite(number) or number < minimum or (maximum is not None and number > maximum):
+                raise ValueError(f"baskets.{name}.{key} is outside its allowed range")
+            normalized[name]["market"][key] = int(number) if integer else number
     return normalized
 
 
@@ -220,6 +272,34 @@ def _replace_yaml_scalar(line: str, value: Any) -> str:
     return f"{prefix}{scalar}{trailing}{comment}{ending}"
 
 
+def _flatten_updates(updates: dict[str, Any], prefix: tuple[str, ...] = ()):
+    for key, value in updates.items():
+        path = prefix + (str(key),)
+        if isinstance(value, dict):
+            yield from _flatten_updates(value, path)
+        else:
+            yield path, value
+
+
+def _lookup(raw: Any, path: tuple[str, ...]) -> tuple[bool, Any]:
+    node = raw
+    for key in path:
+        if not isinstance(node, dict) or key not in node:
+            return False, None
+        node = node[key]
+    return True, node
+
+
+def _apply_config_updates(target: dict[str, Any], updates: dict[str, Any]) -> None:
+    """Merge nested edits (basket overrides included) into the live config."""
+    for key, value in updates.items():
+        current = target.get(key)
+        if isinstance(value, dict) and isinstance(current, dict):
+            _apply_config_updates(current, value)
+        else:
+            target[key] = value
+
+
 # Replace scalar tokens in place so comments, spacing, and line endings survive.
 def save_config_updates(path: str | Path, updates: dict[str, dict[str, Any]]) -> None:
     config_path = Path(path)
@@ -227,42 +307,31 @@ def save_config_updates(path: str | Path, updates: dict[str, dict[str, Any]]) ->
     raw = yaml.safe_load(text)
     if not isinstance(raw, dict):
         raise ValueError("config.yaml must contain an object")
-    targets = {(section, key): value for section, values in updates.items() for key, value in values.items()}
-    found: set[tuple[str, str]] = set()
+    targets = dict(_flatten_updates(updates))
+    found: set[tuple[str, ...]] = set()
     output: list[str] = []
-    current_section: str | None = None
-    child_indent: int | None = None
+    # Indentation stack, so `market:` at the top level and `market:` inside a basket resolve to
+    # different paths and a scalar edit can never land on the wrong section.
+    stack: list[tuple[int, str]] = []
     for line in text.splitlines(keepends=True):
         content = line.rstrip("\r\n")
-        section_match = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*):(?:\s*(?:#.*)?)?", content)
-        if section_match:
-            current_section = section_match.group(1)
-            child_indent = None
-            output.append(line)
-            continue
-        if current_section is not None:
-            stripped = content.strip()
-            if stripped and not stripped.startswith("#"):
-                indent = len(content) - len(content.lstrip(" "))
-                if indent == 0:
-                    current_section = None
-                    child_indent = None
-                else:
-                    if child_indent is None:
-                        child_indent = indent
-                    key_match = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*):", content)
-                    if key_match and indent == child_indent:
-                        key = key_match.group(1)
-                        target = (current_section, key)
-                        if target in targets:
-                            if raw[current_section][key] != targets[target]:
-                                line = _replace_yaml_scalar(line, targets[target])
-                            found.add(target)
+        stripped = content.strip()
+        key_match = re.match(r"^(\s*)([A-Za-z_][A-Za-z0-9_]*):", content)
+        if key_match and stripped and not stripped.startswith("#") and not stripped.startswith("- "):
+            indent = len(key_match.group(1))
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            target = tuple(name for _, name in stack) + (key_match.group(2),)
+            if target in targets:
+                exists, current = _lookup(raw, target)
+                if not exists or current != targets[target]:
+                    line = _replace_yaml_scalar(line, targets[target])
+                found.add(target)
+            stack.append((indent, key_match.group(2)))
         output.append(line)
     missing = set(targets) - found
     if missing:
-        section, key = sorted(missing)[0]
-        raise ValueError(f"could not find config field: {section}.{key}")
+        raise ValueError("could not find config field: " + ".".join(sorted(missing)[0]))
     temporary = config_path.with_name(config_path.name + ".tmp")
     temporary.write_bytes("".join(output).encode("utf-8"))
     temporary.replace(config_path)
@@ -349,8 +418,7 @@ class BazaarApp:
             async with self._config_lock:
                 normalized = normalize_config_updates(self.config, updates)
                 save_config_updates(self.config["_config_path"], normalized)
-                for section, values in normalized.items():
-                    self.config[section].update(values)
+                _apply_config_updates(self.config, normalized)
                 self.engine = ScoreEngine(self.config)
                 return normalized
 

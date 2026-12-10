@@ -76,7 +76,14 @@
             </div>
           </div>
 
-          <div class="basket-bar" id="basket-tabs" role="tablist" aria-label="Holding horizon" hidden></div>
+          <div class="basket-bar">
+            <div class="basket-tabs" id="basket-tabs" role="tablist" aria-label="Holding horizon" hidden></div>
+            <label class="principal-field" id="principal-field" hidden>
+              <span>Principal</span>
+              <input id="principal-input" type="number" min="1" step="1000000" inputmode="decimal">
+              <small>Coins to deploy in the selected basket</small>
+            </label>
+          </div>
 
           <p id="table-hint" class="table-hint">Scroll sideways for fill time and safety.</p>
           <div class="table-wrap" tabindex="0" role="region" aria-labelledby="results-heading">
@@ -146,8 +153,11 @@
               <div class="field-grid">
                 <label>
                   <span>Minimum profit / flip</span>
-                  <input name="min_net_profit_per_flip" type="number" min="0" step="100000" inputmode="decimal">
-                  <small>Minimum eligible profit per round trip.</small>
+                  <div class="input-suffix">
+                    <input name="min_flip_roi_pct" type="number" min="0" max="100" step="0.1" inputmode="decimal">
+                    <span>% of principal</span>
+                  </div>
+                  <small>Scales with the principal, so changing the budget does not empty the board.</small>
                 </label>
                 <label>
                   <span>Minimum volume / day</span>
@@ -183,11 +193,6 @@
             <details open>
               <summary>Position sizing</summary>
               <div class="field-grid">
-                <label>
-                  <span>Target capital / item</span>
-                  <input name="target_capital_per_item" type="number" min="1" step="1" inputmode="decimal">
-                  <small>Minimum position size; final quantity uses the safe liquidity cap.</small>
-                </label>
                 <label class="checkbox-label">
                   <input name="unlimited_capital" type="checkbox">
                   <span>Unlimited capital</span>
@@ -195,7 +200,7 @@
                 <label>
                   <span>Maximum capital / item</span>
                   <input name="max_capital_per_item" type="number" min="1" step="1" inputmode="decimal">
-                  <small>Optional coin cap; safe liquidity still applies.</small>
+                  <small>Optional coin cap; the basket principal and safe liquidity still apply.</small>
                 </label>
               </div>
             </details>

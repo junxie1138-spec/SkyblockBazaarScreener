@@ -33,6 +33,8 @@ const rows = byId("opportunity-rows");
 const emptyState = byId("empty-state");
 const searchInput = byId("item-search");
 const basketTabs = byId("basket-tabs");
+const principalField = byId("principal-field");
+const principalInput = byId("principal-input");
 const sortButtons = document.querySelectorAll(".sort-button");
 const unlimitedInput = form.elements.unlimited_capital;
 const maxCapitalInput = form.elements.max_capital_per_item;
@@ -85,14 +87,13 @@ function populateConfig(config, force = false) {
     form.elements[key].value = config.app[key];
   }
   for (const key of [
-    "target_capital_per_item",
     "min_volume_24h",
     "min_net_profit_per_unit",
-    "min_net_profit_per_flip",
     "min_score",
   ]) {
     form.elements[key].value = config.market[key];
   }
+  form.elements.min_flip_roi_pct.value = (config.market.min_flip_roi_pct * 100).toFixed(2);
   form.elements.min_roi_pct.value = config.market.min_roi_pct * 100;
   form.elements.max_spread_pct.value = config.market.max_spread_pct * 100;
   unlimitedInput.checked = config.market.max_capital_per_item === null;
@@ -109,14 +110,13 @@ function populateConfig(config, force = false) {
 function collectConfig() {
   const market = {};
   for (const key of [
-    "target_capital_per_item",
     "min_volume_24h",
     "min_net_profit_per_unit",
-    "min_net_profit_per_flip",
     "min_score",
   ]) {
     market[key] = Number(form.elements[key].value);
   }
+  market.min_flip_roi_pct = Number(form.elements.min_flip_roi_pct.value) / 100;
   market.min_roi_pct = Number(form.elements.min_roi_pct.value) / 100;
   market.max_spread_pct = Number(form.elements.max_spread_pct.value) / 100;
   market.max_capital_per_item = unlimitedInput.checked ? null : Number(maxCapitalInput.value);
@@ -362,6 +362,7 @@ function renderBaskets(data) {
   basketTabs.replaceChildren();
   if (!names.length) {
     basketTabs.hidden = true;
+    principalField.hidden = true;
     return;
   }
   basketTabs.hidden = false;
@@ -397,6 +398,10 @@ function renderBaskets(data) {
   // Keep the headline count honest about the board that is actually on screen.
   if (active) {
     byId("eligible-items").textContent = active.eligible_items.toLocaleString();
+    principalField.hidden = false;
+    if (document.activeElement !== principalInput) {
+      principalInput.value = Math.round(active.principal);
+    }
   }
 }
 
@@ -450,6 +455,22 @@ async function refresh() {
       button.disabled = false;
     });
     refreshButton.textContent = "Refresh";
+  }
+}
+
+async function savePrincipal(basketName, value) {
+  try {
+    const response = await fetch("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baskets: { [basketName]: { principal: value } } }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || `Save failed (${response.status})`);
+    showToast(`${basketName} principal set to ${formatCoins(value)}`);
+    await refresh();
+  } catch (error) {
+    showToast(`Could not save principal: ${error.message}`, true);
   }
 }
 
@@ -518,6 +539,20 @@ unlimitedInput.addEventListener("change", () => {
 
 byId("normalize-button").addEventListener("click", normalizeWeights);
 refreshButton.addEventListener("click", refresh);
+principalInput.addEventListener("change", () => {
+  const value = Math.round(Number(principalInput.value));
+  if (!Number.isFinite(value) || value < 1) {
+    showToast("Principal must be a positive number", true);
+    return;
+  }
+  if (state.basket) savePrincipal(state.basket, value);
+});
+principalInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    principalInput.blur();
+  }
+});
 searchInput.addEventListener("input", () => {
   state.query = searchInput.value;
   if (state.data) renderOpportunities(state.data);

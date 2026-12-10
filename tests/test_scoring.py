@@ -29,10 +29,38 @@ def product_id_ts():
     return 1_796_874_576_790
 
 
+def test_principal_caps_the_position_and_is_what_gets_deployed(config, make_product):
+    config["market"]["principal"] = 5_000
+
+    buy, sell = rank_one(ScoreEngine(config), make_product())
+
+    # 5000 coins at a bid of 100 buys 50 units, and that is the whole budget.
+    assert buy.target_units == 50
+    assert buy.capital_used == pytest.approx(5_000.0)
+    assert sell.capital_used == pytest.approx(5_000.0)
+
+
+def test_basket_principal_overrides_the_global_one(config, make_product):
+    config["market"]["principal"] = 100_000
+    config["baskets"]["long"]["market"] = {"principal": 4_000}
+
+    engine = ScoreEngine(config)
+    product = make_product()
+    snapshot = BazaarSnapshot(product_id_ts(), NOW, {product.product_id: product})
+    results = engine.rank_all(snapshot, pd.DataFrame(), {}, MayorState((), (), "test"), [product.product_id], NOW)
+
+    fast_buy = next(score for score in results["fast"] if score.side == "BUY")
+    long_buy = next(score for score in results["long"] if score.side == "BUY")
+    assert fast_buy.target_units == 86
+    assert long_buy.target_units == 40
+    assert long_buy.capital_used == pytest.approx(4_000.0)
+
+
 def test_normal_book_scores_both_sides_with_correct_tax_and_fill_math(config, make_product):
     engine = ScoreEngine(config)
     product = make_product()
-    overrides = {"items": {product.product_id: {"target_capital": 5000}}}
+    # A principal large enough that the safe-liquidity cap decides the size, not the budget.
+    overrides = {"items": {product.product_id: {"target_capital": 1_000_000}}}
 
     buy, sell = rank_one(engine, product, overrides=overrides)
 
@@ -63,7 +91,7 @@ def test_top_filters_scores_below_minimum(config, make_product):
 
 def test_position_uses_maximum_safe_liquidity(config, make_product):
     product = make_product()
-    overrides = {"items": {product.product_id: {"target_capital": 5_000}}}
+    overrides = {"items": {product.product_id: {"target_capital": 1_000_000}}}
 
     buy, sell = rank_one(ScoreEngine(config), product, overrides=overrides)
 
@@ -74,18 +102,19 @@ def test_position_uses_maximum_safe_liquidity(config, make_product):
 
 
 def test_minimum_flip_profit_rejects_when_safe_liquidity_is_too_low(config, make_product):
-    config["market"]["min_net_profit_per_flip"] = 5_000_000.0
+    # The bar is a share of the principal: asking for 62.5% of an 8M bank is not reachable.
+    config["market"]["min_flip_roi_pct"] = 0.625
 
     scores = rank_one(ScoreEngine(config), make_product())
 
     assert all(not score.eligible for score in scores)
     assert all("flip_profit_limit" in score.reject_reasons for score in scores)
     assert all(score.target_units == 86 for score in scores)
-    assert all(score.net_profit_per_flip < 5_000_000.0 for score in scores)
+    assert all(score.net_profit_per_flip < 8_000_000 * 0.625 for score in scores)
 
 
 def test_minimum_flip_profit_rejects_when_capital_cap_is_too_low(config, make_product):
-    config["market"]["min_net_profit_per_flip"] = 500.0
+    config["market"]["min_flip_roi_pct"] = 500.0 / 8_000_000
     config["market"]["max_capital_per_item"] = 5_000.0
 
     scores = rank_one(ScoreEngine(config), make_product())
@@ -106,7 +135,7 @@ def test_unlimited_capital_still_caps_at_safe_liquidity(config, make_product):
     assert buy.eligible
     assert buy.target_units == 86
     assert buy.capital_used == pytest.approx(8_600.0)
-    assert "below_target_capital" in buy.warnings
+    assert "liquidity_limited" in buy.warnings
 
 
 def test_buy_and_sell_scores_emphasize_their_own_order_side(config, make_product):

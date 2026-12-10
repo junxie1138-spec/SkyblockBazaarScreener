@@ -286,12 +286,19 @@ class ScoreEngine:
 
     def _limits(self, rules: ItemRules, profile: BasketProfile) -> tuple[float, float, float, float, float]:
         max_capital = rules.max_capital if rules.max_capital is not None else profile.market["max_capital_per_item"]
+        principal = rules.target_capital if rules.target_capital is not None else profile.market["principal"]
+        # Expressed as a share of the principal so the bar moves with the budget instead of
+        # silently emptying the board whenever the number is changed. A per-item override in
+        # overrides.json still wins, because it states an absolute figure on purpose.
+        min_flip_profit = principal * profile.market["min_flip_roi_pct"]
+        if rules.min_net_profit_per_flip is not None:
+            min_flip_profit = rules.min_net_profit_per_flip
         return (
             rules.min_volume_24h if rules.min_volume_24h is not None else profile.market["min_volume_24h"],
             rules.min_net_profit_per_unit if rules.min_net_profit_per_unit is not None else profile.market["min_net_profit_per_unit"],
-            rules.min_net_profit_per_flip if rules.min_net_profit_per_flip is not None else profile.market["min_net_profit_per_flip"],
+            min_flip_profit,
             max_capital if max_capital is not None else math.inf,
-            rules.target_capital if rules.target_capital is not None else profile.market["target_capital_per_item"],
+            principal,
         )
 
     def candidate_ids(self, snapshot: BazaarSnapshot) -> list[str]:
@@ -460,9 +467,9 @@ class ScoreEngine:
         if bid <= 0 or ask <= 0:
             return [self._rejected(product.product_id, side, rules, ["invalid_price"], profile) for side in ("BUY", "SELL")]
 
-        min_volume, min_profit, min_flip_profit, max_capital, target_capital = self._limits(rules, profile)
+        min_volume, min_profit, min_flip_profit, max_capital, principal = self._limits(rules, profile)
         profit = ask * (1 - profile.market["tax_rate"]) - bid
-        capital_units = int(target_capital // bid)
+        principal_units = int(principal // bid)
         roi = profit / bid
         spread_pct = (ask - bid) / bid
         volume_24h = metrics.current_volume_24h
@@ -478,13 +485,16 @@ class ScoreEngine:
         target_units = max(0, min(bid_depth, ask_depth, turnover_units))
         if math.isfinite(max_capital):
             target_units = min(target_units, int(max_capital // bid))
+        # The principal is the whole budget for this basket: size every opportunity as if this
+        # much money went into it, then let depth and fill time trim the quantity.
+        target_units = min(target_units, principal_units)
         capital_used = target_units * bid
         flip_profit = profit * target_units
 
         rejects: list[str] = []
         warnings: list[str] = []
-        if target_units < capital_units:
-            warnings.append("below_target_capital")
+        if target_units < principal_units:
+            warnings.append("liquidity_limited")
         if bid >= ask:
             rejects.append("crossed_or_locked_book")
         if bid > max_capital or target_units < 1:

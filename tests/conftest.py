@@ -17,7 +17,7 @@ def config(tmp_path):
     loaded["history"]["database_path"] = str(tmp_path / "history.sqlite")
     loaded["history"]["csv_export_path"] = str(tmp_path / "history.csv")
     loaded["history"]["external_adapter"] = "off"
-    loaded["market"]["min_net_profit_per_flip"] = 50.0
+    loaded["market"]["min_flip_roi_pct"] = 0.0
     loaded["market"]["min_score"] = 0.0
     loaded["mayors"]["auto_refresh"] = False
     loaded["decisions"]["enabled"] = False

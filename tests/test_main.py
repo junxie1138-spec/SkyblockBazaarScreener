@@ -82,7 +82,7 @@ def test_config_updates_are_allowlisted_and_validated(config):
             "app": {"poll_interval_seconds": 30, "display_top_n": 5},
             "market": {
                 "max_capital_per_item": None,
-                "min_net_profit_per_flip": 6_000_000,
+                "min_flip_roi_pct": 0.06,
                 "min_score": 65,
             },
             "weights": weights,
@@ -116,9 +116,9 @@ def test_save_config_updates_preserves_comments_and_formatting(tmp_path):
         "\r\n"
         "market:\r\n"
         "  # Position sizing\r\n"
-        "  target_capital_per_item: 100000\r\n"
+        "  principal: 8000000\r\n"
         "  max_capital_per_item: 1000000 # removable cap\r\n"
-        "  min_net_profit_per_flip: 5000000.0 # profit target\r\n"
+        "  min_flip_roi_pct: 0.05 # profit target\r\n"
         "\r\n"
         "paths:\r\n"
         "  watchlist: watchlist.json\r\n"
@@ -129,20 +129,20 @@ def test_save_config_updates_preserves_comments_and_formatting(tmp_path):
         path,
         {
             "app": {"poll_interval_seconds": 45},
-            "market": {"max_capital_per_item": None, "min_net_profit_per_flip": 6_000_000.0},
+            "market": {"max_capital_per_item": None, "min_flip_roi_pct": 0.06},
         },
     )
 
     expected = (
         original.replace("poll_interval_seconds: 20   ", "poll_interval_seconds: 45   ")
         .replace("max_capital_per_item: 1000000", "max_capital_per_item: null")
-        .replace("min_net_profit_per_flip: 5000000.0", "min_net_profit_per_flip: 6000000.0")
+        .replace("min_flip_roi_pct: 0.05", "min_flip_roi_pct: 0.06")
     )
     assert path.read_bytes() == expected.encode("utf-8")
     saved = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert saved["app"]["poll_interval_seconds"] == 45
     assert saved["market"]["max_capital_per_item"] is None
-    assert saved["market"]["min_net_profit_per_flip"] == 6_000_000
+    assert saved["market"]["min_flip_roi_pct"] == 0.06
     assert saved["source"]["api_key"] == "${TEST_HYPIXEL_KEY:-fallback}"
     assert saved["paths"]["watchlist"] == "watchlist.json"
 
@@ -165,14 +165,32 @@ async def test_running_app_hot_reloads_validated_config(config, tmp_path):
     await app.update_config(
         {
             "app": {"poll_interval_seconds": 35, "display_top_n": 7},
-            "market": {"min_net_profit_per_flip": 7_500_000},
+            "market": {"min_flip_roi_pct": 0.075},
         }
     )
 
     assert app.config["app"]["poll_interval_seconds"] == 35
-    assert app.engine.market["min_net_profit_per_flip"] == 7_500_000
+    assert app.engine.market["min_flip_roi_pct"] == 0.075
     saved_bytes = path.read_bytes()
     saved = yaml.safe_load(saved_bytes)
     assert saved["app"]["display_top_n"] == 7
-    assert saved["market"]["min_net_profit_per_flip"] == 7_500_000
+    assert saved["market"]["min_flip_roi_pct"] == 0.075
     assert b"# Keep this comment" in saved_bytes
+
+
+@pytest.mark.asyncio
+async def test_running_app_edits_one_basket_without_touching_the_others(config, tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_bytes(Path("config.yaml").read_bytes())
+    config["_config_path"] = str(path)
+    app = BazaarApp(config, dashboard_enabled=False)
+
+    await app.update_config({"baskets": {"long": {"principal": 250_000_000}}})
+
+    assert app.config["baskets"]["long"]["market"]["principal"] == 250_000_000
+    assert app.config["baskets"]["fast"].get("market", {}).get("principal") is None
+    assert app.engine.baskets["long"].market["principal"] == 250_000_000
+    assert app.engine.baskets["long"].market["min_volume_24h"] == 300
+    saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert saved["baskets"]["long"]["market"]["principal"] == 250_000_000
+    assert saved["baskets"]["medium"]["market"]["principal"] == 30_000_000

@@ -128,7 +128,21 @@ class WebDashboard:
             return web.json_response({"error": "Could not save config"}, status=500)
         if self._payload is not None:
             self._payload["config"] = self._editable_config()
+            # The boards themselves only re-score on the next poll, but the number the user just
+            # typed should not bounce back to the old value while they wait.
+            self._refresh_basket_principals()
         return web.json_response({"ok": True, "applied": applied, "config": self._editable_config()})
+
+    def _refresh_basket_principals(self) -> None:
+        baskets = (self._payload or {}).get("baskets")
+        if not isinstance(baskets, dict):
+            return
+        specs = self.config.get("baskets") if isinstance(self.config.get("baskets"), dict) else {}
+        for name, payload in baskets.items():
+            spec = specs.get(name) if isinstance(specs.get(name), dict) else {}
+            market = {**self.config["market"], **(spec.get("market") if isinstance(spec.get("market"), dict) else {})}
+            if isinstance(payload, dict):
+                payload["principal"] = float(market["principal"])
 
     def set_error(self, error: str | None) -> None:
         self._startup_error = error
@@ -228,9 +242,11 @@ class WebDashboard:
         payloads: dict[str, dict[str, Any]] = {}
         for name, scores in baskets.items():
             spec = specs.get(name) if isinstance(specs.get(name), dict) else {}
+            market = {**self.config["market"], **(spec.get("market") if isinstance(spec.get("market"), dict) else {})}
             payloads[name] = {
                 "label": str(spec.get("label") or name.title()),
                 "horizon": str(spec.get("horizon") or ""),
+                "principal": float(market["principal"]),
                 "eligible_items": len({score.item_id for score in scores if score.eligible and score.score >= min_score}),
                 "buy": [
                     _score_payload(score)
@@ -303,11 +319,10 @@ class WebDashboard:
             "market": {
                 key: self.config["market"][key]
                 for key in (
-                    "target_capital_per_item",
                     "max_capital_per_item",
                     "min_volume_24h",
                     "min_net_profit_per_unit",
-                    "min_net_profit_per_flip",
+                    "min_flip_roi_pct",
                     "min_roi_pct",
                     "max_spread_pct",
                     "min_score",
