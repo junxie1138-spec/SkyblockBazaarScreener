@@ -1136,3 +1136,110 @@ details[open] summary::after {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Tracked items: a star per row and a pinned strip above the table. */
+.star-column {
+  width: 2rem;
+}
+
+.star-cell {
+  width: 2rem;
+  padding-right: 0;
+}
+
+.star-button {
+  padding: 0.15rem 0.25rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.star-button:hover {
+  background: var(--surface-raised);
+  color: var(--amber);
+}
+
+.star-button.is-on {
+  color: var(--amber);
+}
+
+tr.is-tracked td {
+  background: rgba(244, 189, 79, 0.07);
+}
+
+tr.is-tracked td:first-child {
+  box-shadow: inset 3px 0 0 var(--amber);
+}
+
+.tracked-strip {
+  margin: 0.75rem 1.2rem 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.tracked-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin-bottom: 0.45rem;
+}
+
+.tracked-heading h3 {
+  font-size: 0.76rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.tracked-heading span {
+  font-size: 0.72rem;
+  color: var(--faint);
+}
+
+.tracked-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tracked-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.32rem 0.55rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg);
+}
+
+.tracked-name {
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.tracked-meta {
+  color: var(--faint);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tracked-remove {
+  padding: 0 0.1rem;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.tracked-remove:hover {
+  color: var(--red);
+}

@@ -233,8 +233,24 @@ function renderOpportunities(data) {
   });
   rows.replaceChildren();
   const fragment = document.createDocumentFragment();
+  const trackedIds = new Set(data.tracked_ids || []);
   for (const item of filtered) {
+    const tracked = trackedIds.has(item.item_id);
     const tr = document.createElement("tr");
+    if (tracked) tr.className = "is-tracked";
+    const starCell = document.createElement("td");
+    starCell.className = "star-cell";
+    const star = document.createElement("button");
+    star.type = "button";
+    star.className = `star-button${tracked ? " is-on" : ""}`;
+    star.setAttribute("aria-pressed", String(tracked));
+    star.title = tracked ? "Stop tracking" : "Track this item";
+    star.textContent = tracked ? "★" : "☆";
+    star.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleTracked(item.item_id, !tracked);
+    });
+    starCell.append(star);
     const itemCell = document.createElement("td");
     const name = document.createElement("span");
     name.className = "item-name";
@@ -290,7 +306,7 @@ function renderOpportunities(data) {
     safetyCell.className = `safety-${item.liquidity_rating.toLowerCase()}`;
     safetyCell.textContent = item.liquidity_rating;
 
-    tr.append(itemCell, sideCell, scoreCell, qtyCell, entryCell, exitCell, capitalCell, profitCell, roiCell, fillCell, safetyCell);
+    tr.append(starCell, itemCell, sideCell, scoreCell, qtyCell, entryCell, exitCell, capitalCell, profitCell, roiCell, fillCell, safetyCell);
     fragment.append(tr);
   }
   rows.append(fragment);
@@ -353,6 +369,53 @@ function renderAlerts(alerts) {
     const li = document.createElement("li");
     li.textContent = alert;
     list.append(li);
+  }
+}
+
+function renderTracked(data) {
+  const items = data.tracked || [];
+  const strip = byId("tracked-strip");
+  const list = byId("tracked-list");
+  list.replaceChildren();
+  if (!items.length) {
+    strip.hidden = true;
+    return;
+  }
+  strip.hidden = false;
+  for (const item of items) {
+    const li = document.createElement("li");
+    li.className = "tracked-chip";
+    const name = document.createElement("span");
+    name.className = "tracked-name";
+    name.textContent = item.display_name;
+    const meta = document.createElement("span");
+    meta.className = "tracked-meta";
+    const status = item.eligible ? "" : " · not eligible";
+    meta.textContent = `${item.side} ${formatPrice(item.best_bid)} · ${Math.round(item.score)}${status}`;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "tracked-remove";
+    remove.title = "Stop tracking";
+    remove.setAttribute("aria-label", `Stop tracking ${item.display_name}`);
+    remove.textContent = "×";
+    remove.addEventListener("click", () => toggleTracked(item.item_id, false));
+    li.append(name, meta, remove);
+    list.append(li);
+  }
+}
+
+async function toggleTracked(itemId, tracked) {
+  try {
+    const response = await fetch("/api/tracked", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ item_id: itemId, tracked }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    await refresh();
+  } catch (error) {
+    showToast(`Could not update tracked items: ${error.message}`, true);
   }
 }
 
@@ -425,6 +488,7 @@ function render(data) {
   renderOpportunities(view);
   renderRankList("buy-list", view.buy);
   renderRankList("sell-list", view.sell);
+  renderTracked(data);
   renderAlerts(data.alerts);
   populateConfig(data.config);
 }

@@ -89,6 +89,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
     _validate_config(config)
     base = config_path.parent
     config["paths"]["watchlist"] = str((base / config["paths"]["watchlist"]).resolve())
+    config["paths"]["tracked"] = str((base / config["paths"].get("tracked", "tracked.json")).resolve())
     config["paths"]["overrides"] = str((base / config["paths"]["overrides"]).resolve())
     config["history"]["database_path"] = str((base / config["history"]["database_path"]).resolve())
     config["history"]["csv_export_path"] = str((base / config["history"]["csv_export_path"]).resolve())
@@ -337,6 +338,27 @@ def save_config_updates(path: str | Path, updates: dict[str, dict[str, Any]]) ->
     temporary.replace(config_path)
 
 
+def load_tracked(path: str | Path) -> set[str]:
+    """Items the user pinned to keep an eye on -- ids only, no order details."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    entries = raw.get("items") if isinstance(raw, dict) else raw
+    if not isinstance(entries, list):
+        raise ValueError("tracked list must be a list or an object with an items list")
+    tracked: set[str] = set()
+    for entry in entries:
+        item_id = str(entry.get("item_id") if isinstance(entry, dict) else entry or "").strip()
+        if item_id:
+            tracked.add(item_id)
+    return tracked
+
+
+def save_tracked(path: str | Path, tracked: set[str]) -> None:
+    target = Path(path)
+    temporary = target.with_name(target.name + ".tmp")
+    temporary.write_text(json.dumps(sorted(tracked), indent=2) + "\n", encoding="utf-8")
+    temporary.replace(target)
+
+
 def load_overrides(path: str | Path) -> dict[str, Any]:
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
@@ -360,6 +382,7 @@ class BazaarApp:
         self.config = config
         self.overrides = load_overrides(config["paths"]["overrides"])
         self.watchlist = load_watchlist(config["paths"]["watchlist"])
+        self.tracked = load_tracked(config["paths"]["tracked"])
         self.engine = ScoreEngine(config)
         self.repo = HistoryRepository(config)
         self.client = BazaarClient(config)
@@ -380,6 +403,7 @@ class BazaarApp:
         self.last_error: str | None = None
         self._override_mtime = _mtime(config["paths"]["overrides"])
         self._watchlist_mtime = _mtime(config["paths"]["watchlist"])
+        self._tracked_mtime = _mtime(config["paths"]["tracked"])
 
     async def __aenter__(self) -> BazaarApp:
         try:
@@ -442,6 +466,30 @@ class BazaarApp:
                 logger.info("Reloaded watchlist")
             except Exception as exc:
                 logger.error("Watchlist reload failed (%s); keeping previous file", type(exc).__name__)
+        tracked_mtime = _mtime(self.config["paths"]["tracked"])
+        if tracked_mtime != self._tracked_mtime:
+            self._tracked_mtime = tracked_mtime
+            try:
+                self.tracked = load_tracked(self.config["paths"]["tracked"])
+                logger.info("Reloaded tracked items")
+            except Exception as exc:
+                logger.error("Tracked reload failed (%s); keeping previous list", type(exc).__name__)
+
+    async def set_tracked(self, item_id: str, tracked: bool | None = None) -> set[str]:
+        """Pin or unpin an item; a missing flag toggles it and the file is rewritten."""
+        item_id = str(item_id or "").strip()
+        if not item_id:
+            raise ValueError("item_id is required")
+        async with self._config_lock:
+            if tracked is None:
+                tracked = item_id not in self.tracked
+            if tracked:
+                self.tracked.add(item_id)
+            else:
+                self.tracked.discard(item_id)
+            save_tracked(self.config["paths"]["tracked"], self.tracked)
+            self._tracked_mtime = _mtime(self.config["paths"]["tracked"])
+            return set(self.tracked)
 
     async def _refresh_external_history(self, candidate_ids: list[str]) -> None:
         if self.external_adapter is None:
@@ -481,7 +529,17 @@ class BazaarApp:
         local_history = await self.repo.frame(candidate_ids, self.config["history"]["lookback_hours"])
         external_frames = [frame for item_id, frame in self.external_cache.items() if item_id in candidate_ids and not frame.empty]
         history = merge_history(local_history, pd.concat(external_frames, ignore_index=True, sort=False) if external_frames else pd.DataFrame())
-        scores_by_basket = self.engine.rank_all(snapshot, history, self.overrides, self.mayor_provider.state, candidate_ids, now)
+        # Scoring is pure CPU work over the whole market and long enough to stall the event
+        # loop, which would freeze the web dashboard mid-poll. Run it on a worker thread.
+        scores_by_basket = await asyncio.to_thread(
+            self.engine.rank_all,
+            snapshot,
+            history,
+            self.overrides,
+            self.mayor_provider.state,
+            candidate_ids,
+            now,
+        )
         scores = scores_by_basket[self.engine.default_basket]
         score_map: dict[str, FlipScore] = {}
         for basket_scores in scores_by_basket.values():
@@ -524,7 +582,7 @@ class BazaarApp:
         self.last_error = None
         decision_status = "off/deterministic" if not self.decision_client.enabled else self.decision_client.provider
         if self.dashboard is not None:
-            self.dashboard.update(snapshot, scores, self.mayor_provider.state, decision_status, len(history), alerts, baskets=scores_by_basket)
+            self.dashboard.update(snapshot, scores, self.mayor_provider.state, decision_status, len(history), alerts, baskets=scores_by_basket, tracked=self.tracked)
         elif self.web_dashboard is None and self.config["app"]["log_level"].upper() != "DEBUG":
             for name, basket_scores in scores_by_basket.items():
                 for side in ("BUY", "SELL"):
@@ -536,7 +594,7 @@ class BazaarApp:
                         ", ".join(f"{score.item_id}={score.score:.1f}" for score in top) or "none",
                     )
         if self.web_dashboard is not None:
-            self.web_dashboard.update(snapshot, scores, self.mayor_provider.state, decision_status, len(history), alerts, baskets=scores_by_basket)
+            self.web_dashboard.update(snapshot, scores, self.mayor_provider.state, decision_status, len(history), alerts, baskets=scores_by_basket, tracked=self.tracked)
         return snapshot, scores, alerts
 
     def _alert_scores(self, scores_by_basket: dict[str, list[FlipScore]]) -> list[FlipScore]:

@@ -85,11 +85,20 @@
             </label>
           </div>
 
+          <div id="tracked-strip" class="tracked-strip" hidden>
+            <div class="tracked-heading">
+              <h3>Tracked</h3>
+              <span>Starred items stay visible here whatever their score.</span>
+            </div>
+            <ul id="tracked-list" class="tracked-list"></ul>
+          </div>
+
           <p id="table-hint" class="table-hint">Scroll sideways for fill time and safety.</p>
           <div class="table-wrap" tabindex="0" role="region" aria-labelledby="results-heading">
             <table>
               <thead>
                 <tr>
+                  <th scope="col" class="star-column"><span class="sr-only">Track</span></th>
                   <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="item">Item <span class="sort-arrow" aria-hidden="true">↕</span></button></th>
                   <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="side">Side <span class="sort-arrow" aria-hidden="true">↕</span></button></th>
                   <th scope="col" class="numeric" aria-sort="descending"><button type="button" class="sort-button active" data-sort="score">Score <span class="sort-arrow" aria-hidden="true">↓</span></button></th>

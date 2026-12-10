@@ -69,6 +69,7 @@ class Dashboard:
         self.console = Console()
         self.live: Live | None = None
         self._last_alerts: list[str] = []
+        self._tracked: set[str] = set()
         self._last_source_ts_ms: int | None = None
         self._last_source_change = 0.0
         self._calibration_path = Path(config["history"]["database_path"]).with_name("eta_calibration.json")
@@ -129,7 +130,9 @@ class Dashboard:
         alerts: list[Any],
         error: str | None = None,
         baskets: dict[str, list[FlipScore]] | None = None,
+        tracked: set[str] | None = None,
     ) -> None:
+        self._tracked = set(tracked or ())
         self._last_alerts = [
             f"{alert.side} {alert.item_id}: {alert.kind} {alert.my_price:,.0f} -> {alert.new_best_price:,.0f}"
             for alert in alerts
@@ -275,12 +278,16 @@ class Dashboard:
                 table.add_row(
                     name if index == 0 else "",
                     score.side,
-                    Text(score.display_name, overflow="ellipsis"),
+                    Text(self._label(score), overflow="ellipsis"),
                     _score_text(score.score),
                     _minutes(score.turnover_minutes),
                     str(eligible) if index == 0 else "",
                 )
         return table
+
+    def _label(self, score: FlipScore) -> str:
+        """Pinned items get a star so they are findable in a long table."""
+        return f"★ {score.display_name}" if score.item_id in self._tracked else score.display_name
 
     def _score_table(self, scores: list[FlipScore], side: Side) -> Table:
         table = Table(box=box.SIMPLE_HEAD, expand=True, show_edge=False)
@@ -309,7 +316,7 @@ class Dashboard:
                     warning = f" {note}"
                     break
             table.add_row(
-                Text(score.display_name + warning, overflow="ellipsis"),
+                Text(self._label(score) + warning, overflow="ellipsis"),
                 _score_text(score.score),
                 _compact(score.net_profit_per_unit),
                 f"{score.roi_pct * 100:.0f}%",
@@ -344,7 +351,7 @@ class Dashboard:
             return table
         for score in top:
             table.add_row(
-                Text(score.display_name, overflow="ellipsis"),
+                Text(self._label(score), overflow="ellipsis"),
                 f"{score.target_units:,}",
                 f"{score.best_bid:,.0f}",
                 _compact(score.capital_used),
@@ -360,7 +367,7 @@ class Dashboard:
             return Group(Text("No eligible items", style="yellow"))
         lines: list[Text] = []
         for score in top:
-            lines.append(Text(score.display_name, style="bold cyan"))
+            lines.append(Text(self._label(score), style="bold cyan"))
             lines.append(Text(f"  Buy {score.target_units:,} @ {score.best_bid:,.0f}  |  Capital {_compact(score.capital_used)}"))
             lines.append(Text(f"  Sell {score.target_units:,} @ {score.best_ask:,.0f}  |  Net {_compact(score.net_profit_per_flip)}  |  Est fill {_minutes(score.turnover_minutes)}"))
         return Group(*lines)

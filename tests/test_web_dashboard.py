@@ -17,6 +17,19 @@ class FakeApp:
     def __init__(self, config):
         self.config = config
         self.update_count = 0
+        self.tracked: set[str] = set()
+
+    async def set_tracked(self, item_id, tracked=None):
+        item_id = str(item_id or "").strip()
+        if not item_id:
+            raise ValueError("item_id is required")
+        if tracked is None:
+            tracked = item_id not in self.tracked
+        if tracked:
+            self.tracked.add(item_id)
+        else:
+            self.tracked.discard(item_id)
+        return set(self.tracked)
 
     async def update_config(self, updates):
         normalized = normalize_config_updates(self.config, updates)
@@ -256,5 +269,53 @@ async def test_web_dashboard_rejects_non_local_host(config):
         async with ClientSession() as session:
             async with session.get(f"{base}/api/state", headers={"Host": "example.com"}) as response:
                 assert response.status == 403
+    finally:
+        await dashboard.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_dashboard_tracks_and_untracks_items(config, make_product):
+    app, dashboard = await start_dashboard(config)
+    try:
+        now = datetime.now(timezone.utc)
+        product = make_product()
+        snapshot = BazaarSnapshot(int(now.timestamp() * 1000), now, {product.product_id: product})
+        overrides = {"items": {product.product_id: {"target_capital": 1_000_000}}}
+        engine = ScoreEngine(config)
+        baskets = engine.rank_all(snapshot, pd.DataFrame(), overrides, MayorState((), (), "test"), [product.product_id], now)
+        dashboard.update(
+            snapshot,
+            baskets["fast"],
+            MayorState((), (), "test"),
+            "off/deterministic",
+            0,
+            [],
+            baskets=baskets,
+            tracked=set(),
+        )
+
+        base = f"http://127.0.0.1:{dashboard.port}"
+        async with ClientSession() as session:
+            async with session.post(f"{base}/api/tracked", json={"item_id": "TEST_ITEM"}) as response:
+                assert response.status == 200
+                applied = await response.json()
+            async with session.get(f"{base}/api/state") as response:
+                payload = await response.json()
+
+        assert applied["tracked"] == ["TEST_ITEM"]
+        assert payload["tracked_ids"] == ["TEST_ITEM"]
+        assert payload["tracked"][0]["item_id"] == "TEST_ITEM"
+        assert payload["tracked"][0]["best_bid"] == 100.0
+
+        async with ClientSession() as session:
+            async with session.post(
+                f"{base}/api/tracked", json={"item_id": "TEST_ITEM", "tracked": False}
+            ) as response:
+                assert response.status == 200
+            async with session.get(f"{base}/api/state") as response:
+                payload = await response.json()
+
+        assert payload["tracked_ids"] == []
+        assert payload["tracked"] == []
     finally:
         await dashboard.stop()

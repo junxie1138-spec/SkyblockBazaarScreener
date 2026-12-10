@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from pathlib import Path
 
 import pytest
 import yaml
 
-from main import BazaarApp, _validate_config, load_config, normalize_config_updates, save_config_updates
+from main import BazaarApp, _validate_config, load_config, load_tracked, normalize_config_updates, save_config_updates, save_tracked
 
 
 def test_config_loads_and_resolves_paths(config):
@@ -194,3 +195,29 @@ async def test_running_app_edits_one_basket_without_touching_the_others(config, 
     saved = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert saved["baskets"]["long"]["market"]["principal"] == 250_000_000
     assert saved["baskets"]["medium"]["market"]["principal"] == 30_000_000
+
+
+def test_tracked_list_round_trips_and_tolerates_objects(tmp_path):
+    path = tmp_path / "tracked.json"
+    path.write_text('["BOOSTER_COOKIE", {"item_id": "ENCHANTED_HONEYCOMB"}]', encoding="utf-8")
+
+    assert load_tracked(path) == {"BOOSTER_COOKIE", "ENCHANTED_HONEYCOMB"}
+
+    save_tracked(path, {"FIGSTONE", "BOOSTER_COOKIE"})
+
+    assert json.loads(path.read_text(encoding="utf-8")) == ["BOOSTER_COOKIE", "FIGSTONE"]
+    assert load_tracked(path) == {"BOOSTER_COOKIE", "FIGSTONE"}
+
+
+@pytest.mark.asyncio
+async def test_tracking_an_item_persists_and_toggles(config, tmp_path):
+    path = tmp_path / "tracked.json"
+    path.write_text("[]", encoding="utf-8")
+    config["paths"]["tracked"] = str(path)
+    app = BazaarApp(config, dashboard_enabled=False)
+
+    assert await app.set_tracked("ENCHANTED_HONEYCOMB") == {"ENCHANTED_HONEYCOMB"}
+    assert json.loads(path.read_text(encoding="utf-8")) == ["ENCHANTED_HONEYCOMB"]
+
+    assert await app.set_tracked("ENCHANTED_HONEYCOMB", False) == set()
+    assert json.loads(path.read_text(encoding="utf-8")) == []

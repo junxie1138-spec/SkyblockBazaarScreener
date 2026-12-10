@@ -43,9 +43,19 @@ in `config.yaml` sets how much movement counts as an event, and
 
 | command | effect |
 |---|---|
-| `!bazaar` | all three boards at a glance |
+| `!bazaar` | all three boards at a glance (tracked items are marked `*`) |
 | `!bazaar fast` / `medium` / `long` | top picks for one board |
+| `!bazaar tracked` | the items you starred in the dashboard |
 | `!bazaar alerts` | alerts seen this session |
 | `!bazaar stop` | stop the script |
 
 These are intercepted client-side, so nothing is sent to Hypixel.
+
+## Tracked items
+
+Starring an item in the dashboard writes its id to `tracked.json` at the repo
+root. Tracked items show in a **Tracked** strip above the table regardless of
+whether they are eligible, get a `★` in the terminal dashboard, and are marked
+with `*` in the in-game board summaries. They are separate from the order
+watchlist above: tracking is just for keeping an eye on things.
+

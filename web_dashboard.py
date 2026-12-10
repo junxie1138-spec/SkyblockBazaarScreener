@@ -72,6 +72,7 @@ class WebDashboard:
         self._scores: list[FlipScore] = []
         self._baskets: dict[str, list[FlipScore]] = {}
         self._default_basket = "fast"
+        self._tracked: set[str] = set()
         self._startup_error: str | None = None
         self._last_source_ts_ms: int | None = None
         self._last_source_change = 0.0
@@ -83,6 +84,7 @@ class WebDashboard:
         application.router.add_get("/", self._index)
         application.router.add_get("/api/state", self._state)
         application.router.add_post("/api/config", self._update_config)
+        application.router.add_post("/api/tracked", self._update_tracked)
         application.router.add_static("/static", WEB_ROOT / "static", show_index=False)
         self.runner = web.AppRunner(application)
         await self.runner.setup()
@@ -114,6 +116,25 @@ class WebDashboard:
         if direction not in {"asc", "desc"}:
             direction = "desc"
         return web.json_response(self._state_payload(sort_by, direction))
+
+    async def _update_tracked(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except (ContentTypeError, json.JSONDecodeError):
+            return web.json_response({"error": "Request body must be valid JSON"}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "Request body must be an object"}, status=400)
+        tracked = body.get("tracked")
+        try:
+            items = await self.app.set_tracked(body.get("item_id"), None if tracked is None else bool(tracked))
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        self._tracked = set(items)
+        if self._payload is not None:
+            # Pins are presentation-only, so the cached payload can be patched in place.
+            self._payload["tracked_ids"] = sorted(self._tracked)
+            self._payload["tracked"] = self._tracked_payloads()
+        return web.json_response({"ok": True, "tracked": sorted(self._tracked)})
 
     async def _update_config(self, request: web.Request) -> web.Response:
         try:
@@ -159,10 +180,12 @@ class WebDashboard:
         alerts: list[Any],
         error: str | None = None,
         baskets: dict[str, list[FlipScore]] | None = None,
+        tracked: set[str] | None = None,
     ) -> None:
         now = datetime.now(timezone.utc)
         observed_at = time.monotonic()
         self._scores = scores
+        self._tracked = set(tracked or ())
         if baskets:
             self._baskets = baskets
             self._default_basket = next(iter(baskets))
@@ -225,10 +248,31 @@ class WebDashboard:
             "recommendations": recommendations,
             "baskets": basket_payload,
             "default_basket": self._default_basket,
+            "tracked": self._tracked_payloads(),
+            "tracked_ids": sorted(self._tracked),
             "alerts": alert_lines,
             "config": self._editable_config(),
             "server_time": now.isoformat(),
         }
+
+    def _tracked_payloads(self) -> list[dict[str, Any]]:
+        """Pinned items, listed whether or not they are eligible right now."""
+        if not self._tracked:
+            return []
+        baskets = self._baskets or {self._default_basket: self._scores}
+        best: dict[str, FlipScore] = {}
+        for scores in baskets.values():
+            for score in scores:
+                if score.item_id not in self._tracked:
+                    continue
+                current = best.get(score.item_id)
+                if (
+                    current is None
+                    or (not current.eligible and score.eligible)
+                    or (current.eligible == score.eligible and score.score > current.score)
+                ):
+                    best[score.item_id] = score
+        return [_score_payload(score) for score in sorted(best.values(), key=lambda item: item.item_id)]
 
     def _basket_payloads(
         self,
@@ -305,6 +349,8 @@ class WebDashboard:
             "recommendations": [],
             "baskets": {},
             "default_basket": self._default_basket,
+            "tracked": [],
+            "tracked_ids": [],
             "alerts": [],
             "config": self._editable_config(),
             "server_time": datetime.now(timezone.utc).isoformat(),

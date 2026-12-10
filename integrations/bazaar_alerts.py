@@ -11,6 +11,7 @@ server, so nothing is sent to Hypixel:
 
     !bazaar                   all three boards at a glance
     !bazaar fast|medium|long  top picks for one board
+    !bazaar tracked           the items you starred in the dashboard
     !bazaar alerts            the alerts seen this session
     !bazaar stop              stop the script
 
@@ -117,6 +118,7 @@ def _basket_lines(payload, names=None, limit=3):
     baskets = payload.get("baskets") or {}
     if not baskets:
         return ["No boards yet - the screener is still warming up."]
+    tracked = set(payload.get("tracked_ids") or [])
     lines = []
     for name, basket in baskets.items():
         if names and name not in names:
@@ -125,6 +127,7 @@ def _basket_lines(payload, names=None, limit=3):
         horizon = str(basket.get("horizon") or "")
         picks = basket.get("recommendations") or []
         top = ", ".join(
+            f"{'* ' if pick.get('item_id') in tracked else ''}"
             f"{pick.get('display_name', pick.get('item_id'))} {pick.get('side','')[:1]}"
             f" {int(pick.get('target_units') or 0):,}u"
             for pick in picks[:limit]
@@ -132,6 +135,21 @@ def _basket_lines(payload, names=None, limit=3):
         header = f"{label} ({horizon}) {basket.get('eligible_items', 0)} eligible"
         lines.append(f"{header}: {top}" if top else f"{header}: nothing eligible")
     return lines or [f"No board named {'/'.join(sorted(names))}."]
+
+
+def _tracked_lines(payload):
+    items = payload.get("tracked") or []
+    if not items:
+        return ["Nothing tracked yet - star items in the dashboard."]
+    lines = []
+    for item in items:
+        status = "" if item.get("eligible") else " (not eligible)"
+        lines.append(
+            f"{item.get('display_name', item.get('item_id'))}: {item.get('side','')}"
+            f" entry {item.get('best_bid', 0):,.0f} exit {item.get('best_ask', 0):,.0f}"
+            f" score {item.get('score', 0):.0f}{status}"
+        )
+    return lines
 
 
 def _handle_command(message, payload):
@@ -148,6 +166,10 @@ def _handle_command(message, payload):
     if command in ("fast", "medium", "long"):
         for line in _basket_lines(payload, names={command}, limit=5):
             _echo(line, "aqua")
+        return True
+    if command in ("tracked", "pins", "watch"):
+        for line in _tracked_lines(payload):
+            _echo(line, "yellow")
         return True
     if command in ("alerts", "history"):
         if not _recent_alerts:

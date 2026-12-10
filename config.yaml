@@ -217,4 +217,6 @@ discord:
 
 paths:
   watchlist: watchlist.json
+  # Items you pin in the dashboard (ids only); separate from the order watchlist.
+  tracked: tracked.json
   overrides: overrides.json
