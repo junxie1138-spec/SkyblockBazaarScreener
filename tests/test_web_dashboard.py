@@ -110,8 +110,11 @@ async def test_web_dashboard_publishes_one_board_per_basket(config, make_product
         assert payload["default_basket"] == "fast"
         assert payload["baskets"]["long"]["label"] == "Long"
         assert payload["baskets"]["long"]["horizon"] == "days"
-        assert payload["baskets"]["long"]["principal"] == 100_000_000
-        assert payload["baskets"]["fast"]["principal"] == 8_000_000
+        # Compare against whatever config.yaml currently says: the principal is a user setting,
+        # not a fixed contract, and editing it must not break the suite.
+        long_market = {**config["market"], **(config["baskets"]["long"].get("market") or {})}
+        assert payload["baskets"]["long"]["principal"] == long_market["principal"]
+        assert payload["baskets"]["fast"]["principal"] == config["market"]["principal"]
         assert payload["baskets"]["fast"]["eligible_items"] == 1
         # The flat keys stay as the default board so older clients keep working.
         assert payload["buy"] == payload["baskets"]["fast"]["buy"]
