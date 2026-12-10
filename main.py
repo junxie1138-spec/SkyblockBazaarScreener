@@ -413,15 +413,25 @@ class BazaarApp:
         local_history = await self.repo.frame(candidate_ids, self.config["history"]["lookback_hours"])
         external_frames = [frame for item_id, frame in self.external_cache.items() if item_id in candidate_ids and not frame.empty]
         history = merge_history(local_history, pd.concat(external_frames, ignore_index=True, sort=False) if external_frames else pd.DataFrame())
-        scores = self.engine.rank(snapshot, history, self.overrides, self.mayor_provider.state, candidate_ids, now)
-        score_map = {score.item_id: score for score in scores}
-        patch_ids = {score.item_id for score in scores if score.patch_flagged}
-        decision_ids = self.engine.decision_candidates(
-            scores,
-            watchlist_ids,
-            patch_ids,
-            self.config["decisions"]["max_items_per_tick"],
-        )
+        scores_by_basket = self.engine.rank_all(snapshot, history, self.overrides, self.mayor_provider.state, candidate_ids, now)
+        scores = scores_by_basket[self.engine.default_basket]
+        score_map: dict[str, FlipScore] = {}
+        for basket_scores in scores_by_basket.values():
+            for score in basket_scores:
+                score_map.setdefault(score.item_id, score)
+        patch_ids = {score.item_id for basket_scores in scores_by_basket.values() for score in basket_scores if score.patch_flagged}
+        decision_ids: list[str] = []
+        seen_ids: set[str] = set()
+        for basket_scores in scores_by_basket.values():
+            for item_id in self.engine.decision_candidates(
+                basket_scores,
+                watchlist_ids,
+                patch_ids,
+                self.config["decisions"]["max_items_per_tick"],
+            ):
+                if item_id not in seen_ids:
+                    seen_ids.add(item_id)
+                    decision_ids.append(item_id)
         contexts = [
             {
                 "item_id": item_id,
@@ -435,8 +445,9 @@ class BazaarApp:
             if item_id in score_map
         ]
         decisions = await self.decision_client.evaluate_many(contexts)
-        self.engine.apply_decisions(scores, decisions)
-        alerts = await self.watcher.process(snapshot, scores, self.watchlist, now)
+        for basket_scores in scores_by_basket.values():
+            self.engine.apply_decisions(basket_scores, decisions)
+        alerts = await self.watcher.process(snapshot, self._alert_scores(scores_by_basket), self.watchlist, now)
         if time.monotonic() - self.last_prune >= 21600:
             await self.repo.prune()
             self.last_prune = time.monotonic()
@@ -445,14 +456,31 @@ class BazaarApp:
         self.last_error = None
         decision_status = "off/deterministic" if not self.decision_client.enabled else self.decision_client.provider
         if self.dashboard is not None:
-            self.dashboard.update(snapshot, scores, self.mayor_provider.state, decision_status, len(history), alerts)
+            self.dashboard.update(snapshot, scores, self.mayor_provider.state, decision_status, len(history), alerts, baskets=scores_by_basket)
         elif self.web_dashboard is None and self.config["app"]["log_level"].upper() != "DEBUG":
-            for side in ("BUY", "SELL"):
-                top = self.engine.top(scores, side, 5, float(self.engine.market["min_score"]))
-                logger.info("%s top: %s", side, ", ".join(f"{score.item_id}={score.score:.1f}" for score in top) or "none")
+            for name, basket_scores in scores_by_basket.items():
+                for side in ("BUY", "SELL"):
+                    top = self.engine.top(basket_scores, side, 3, float(self.engine.market["min_score"]))
+                    logger.info(
+                        "%s %s top: %s",
+                        name,
+                        side,
+                        ", ".join(f"{score.item_id}={score.score:.1f}" for score in top) or "none",
+                    )
         if self.web_dashboard is not None:
-            self.web_dashboard.update(snapshot, scores, self.mayor_provider.state, decision_status, len(history), alerts)
+            self.web_dashboard.update(snapshot, scores, self.mayor_provider.state, decision_status, len(history), alerts, baskets=scores_by_basket)
         return snapshot, scores, alerts
+
+    def _alert_scores(self, scores_by_basket: dict[str, list[FlipScore]]) -> list[FlipScore]:
+        """One entry per (item, side) for the watcher, preferring a board where it is eligible."""
+        merged: dict[tuple[str, str], FlipScore] = {}
+        for basket_scores in scores_by_basket.values():
+            for score in basket_scores:
+                key = (score.item_id, score.side)
+                current = merged.get(key)
+                if current is None or (not current.eligible and score.eligible):
+                    merged[key] = score
+        return list(merged.values())
 
     async def run(self, stop_event: asyncio.Event, *, once: bool = False, export_csv: str | Path | None = None) -> None:
         if once:

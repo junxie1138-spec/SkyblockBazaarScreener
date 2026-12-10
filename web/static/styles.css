@@ -319,6 +319,52 @@ main {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
+.basket-bar {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 1.2rem 0;
+}
+
+.basket-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.42rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.basket-tab:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.basket-tab[aria-pressed="true"] {
+  border-color: var(--accent-strong);
+  background: rgba(98, 199, 255, 0.12);
+  color: var(--text);
+}
+
+.basket-count {
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--faint);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.basket-tab[aria-pressed="true"] .basket-count {
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+
 .search-field input {
   width: 10.5rem;
   padding: 0.48rem 0.65rem;

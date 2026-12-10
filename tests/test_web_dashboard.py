@@ -82,6 +82,43 @@ async def test_web_dashboard_publishes_live_scores_and_warmup(config, make_produ
 
 
 @pytest.mark.asyncio
+async def test_web_dashboard_publishes_one_board_per_basket(config, make_product):
+    _, dashboard = await start_dashboard(config)
+    try:
+        now = datetime.now(timezone.utc)
+        product = make_product()
+        snapshot = BazaarSnapshot(int(now.timestamp() * 1000), now, {product.product_id: product})
+        overrides = {"items": {product.product_id: {"target_capital": 5000}}}
+        engine = ScoreEngine(config)
+        baskets = engine.rank_all(snapshot, pd.DataFrame(), overrides, MayorState((), (), "test"), [product.product_id], now)
+        dashboard.update(
+            snapshot,
+            baskets["fast"],
+            MayorState((), (), "test"),
+            "off/deterministic",
+            0,
+            [],
+            baskets=baskets,
+        )
+
+        base = f"http://127.0.0.1:{dashboard.port}"
+        async with ClientSession() as session:
+            async with session.get(f"{base}/api/state") as response:
+                payload = await response.json()
+
+        assert set(payload["baskets"]) == {"fast", "medium", "long"}
+        assert payload["default_basket"] == "fast"
+        assert payload["baskets"]["long"]["label"] == "Long"
+        assert payload["baskets"]["long"]["horizon"] == "days"
+        assert payload["baskets"]["fast"]["eligible_items"] == 1
+        # The flat keys stay as the default board so older clients keep working.
+        assert payload["buy"] == payload["baskets"]["fast"]["buy"]
+        assert payload["sell"] == payload["baskets"]["fast"]["sell"]
+    finally:
+        await dashboard.stop()
+
+
+@pytest.mark.asyncio
 async def test_web_dashboard_applies_minimum_score(config, make_product):
     config["market"]["min_score"] = 60.0
     _, dashboard = await start_dashboard(config)

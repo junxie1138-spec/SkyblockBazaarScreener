@@ -12,6 +12,7 @@ const weightLabels = {
 const state = {
   data: null,
   side: "ALL",
+  basket: null,
   sort: "score",
   direction: "desc",
   query: "",
@@ -31,6 +32,7 @@ const errorBanner = byId("error-banner");
 const rows = byId("opportunity-rows");
 const emptyState = byId("empty-state");
 const searchInput = byId("item-search");
+const basketTabs = byId("basket-tabs");
 const sortButtons = document.querySelectorAll(".sort-button");
 const unlimitedInput = form.elements.unlimited_capital;
 const maxCapitalInput = form.elements.max_capital_per_item;
@@ -354,11 +356,70 @@ function renderAlerts(alerts) {
   }
 }
 
+function renderBaskets(data) {
+  const baskets = data.baskets || {};
+  const names = Object.keys(baskets);
+  basketTabs.replaceChildren();
+  if (!names.length) {
+    basketTabs.hidden = true;
+    return;
+  }
+  basketTabs.hidden = false;
+  for (const name of names) {
+    const basket = baskets[name];
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "basket-tab";
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-pressed", String(name === state.basket));
+    button.textContent = `${basket.label}${basket.horizon ? ` · ${basket.horizon}` : ""}`;
+    const count = document.createElement("span");
+    count.className = "basket-count";
+    count.textContent = basket.eligible_items.toLocaleString();
+    button.append(count);
+    button.addEventListener("click", () => {
+      state.basket = name;
+      if (state.data) render(state.data);
+    });
+    basketTabs.append(button);
+  }
+  const active = baskets[state.basket];
+  const subtitle = byId("results-subtitle");
+  if (active && subtitle && data.status.state === "live") {
+    const updated = data.status.last_poll_at
+      ? new Date(data.status.last_poll_at).toLocaleTimeString()
+      : "—";
+    subtitle.textContent =
+      `${active.eligible_items.toLocaleString()} eligible on the ${active.label.toLowerCase()} board` +
+      `${active.horizon ? ` (${active.horizon})` : ""} across ${data.status.market_items.toLocaleString()} products. ` +
+      `Updated ${updated}.`;
+  }
+  // Keep the headline count honest about the board that is actually on screen.
+  if (active) {
+    byId("eligible-items").textContent = active.eligible_items.toLocaleString();
+  }
+}
+
+function activeBasket(data) {
+  const baskets = data.baskets || {};
+  const names = Object.keys(baskets);
+  if (!names.length) return null;
+  if (!state.basket || !baskets[state.basket]) {
+    state.basket = baskets[data.default_basket] ? data.default_basket : names[0];
+  }
+  return baskets[state.basket];
+}
+
 function render(data) {
   renderStatus(data.status);
-  renderOpportunities(data);
-  renderRankList("buy-list", data.buy);
-  renderRankList("sell-list", data.sell);
+  const basket = activeBasket(data);
+  renderBaskets(data);
+  const view = basket
+    ? { ...data, buy: basket.buy, sell: basket.sell, recommendations: basket.recommendations }
+    : data;
+  renderOpportunities(view);
+  renderRankList("buy-list", view.buy);
+  renderRankList("sell-list", view.sell);
   renderAlerts(data.alerts);
   populateConfig(data.config);
 }

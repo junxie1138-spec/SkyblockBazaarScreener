@@ -27,6 +27,83 @@ market:
   # Only show opportunities at or above this normalized score.
   min_score: 60.0
 
+# Holding-horizon views of the same market. Each basket inherits every value above and only
+# overrides what its horizon needs, so `fast` stays exactly what the screener already did.
+# Weights must name the same components as the top-level `weights` and sum to 1.0.
+baskets:
+  fast:
+    label: Fast
+    horizon: minutes
+    # Inherits everything: the minutes-long flip this screener was built for.
+  medium:
+    label: Medium
+    horizon: hours
+    weights:
+      margin: 0.26
+      velocity: 0.14
+      liquidity: 0.16
+      turnover: 0.12
+      depth_competition: 0.10
+      floor_safety: 0.10
+      time_of_day: 0.03
+      momentum: 0.09
+    market:
+      # Bigger tickets, and a slower exit is allowed to be worth the wait.
+      target_capital_per_item: 300000
+      min_volume_24h: 800
+      min_net_profit_per_flip: 6000000.0
+      max_spread_pct: 0.35
+    scoring:
+      target_net_profit_per_unit: 600.0
+      target_fill_rate_per_hour: 80.0
+      target_depth_units: 1024
+      target_turnover_minutes: 180
+      max_fill_minutes: 360
+      momentum_scale_pct: 0.08
+      floor_safe_loss_pct: 0.02
+      floor_watch_loss_pct: 0.08
+    decisions:
+      max_adjustment: 10.0
+  long:
+    label: Long
+    horizon: days
+    weights:
+      margin: 0.20
+      velocity: 0.05
+      liquidity: 0.12
+      turnover: 0.05
+      depth_competition: 0.08
+      floor_safety: 0.12
+      time_of_day: 0.03
+      momentum: 0.35
+    market:
+      # Speculative positions: fewer, larger, and tolerant of a slow or wide market.
+      target_capital_per_item: 500000
+      min_volume_24h: 300
+      min_net_profit_per_flip: 12000000.0
+      min_roi_pct: 0.01
+      max_spread_pct: 0.60
+    filters:
+      # A speculative thesis is allowed to look like a spike; only obvious traps are rejected.
+      spike_robust_z: 6.0
+      wide_spread_pct: 0.50
+      wide_spread_fill_rate_max: 2.0
+    scoring:
+      target_net_profit_per_unit: 1500.0
+      target_fill_rate_per_hour: 10.0
+      target_depth_units: 2048
+      target_turnover_minutes: 1440
+      max_fill_minutes: 4320
+      momentum_scale_pct: 0.15
+      floor_safe_loss_pct: 0.04
+      floor_watch_loss_pct: 0.15
+      # Patch/alpha effects matter more here than on a minutes-long flip.
+      deterministic_patch_max_adjustment: 10.0
+    decisions:
+      # A days-long position is a bet that the move persists, so persistence gates it too.
+      gate_on_sustained: true
+      max_adjustment: 15.0
+
 filters:
   min_baseline_points: 8
   spike_robust_z: 4.5

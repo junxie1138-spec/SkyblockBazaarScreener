@@ -220,7 +220,8 @@ def test_floor_safety_simulates_dump_into_visible_bids(config, make_product):
         ),
     )
 
-    net_per_unit = ScoreEngine(config)._floor_per_unit(product, 1000, 0.0)
+    engine = ScoreEngine(config)
+    net_per_unit = engine._floor_per_unit(product, 1000, 0.0, engine.baskets[engine.default_basket])
 
     assert net_per_unit == pytest.approx(93.8125)
 
@@ -298,6 +299,77 @@ def test_persistence_probability_does_not_veto_a_confident_decision(config, make
 
     assert buy.score == pytest.approx(base + 0.4 * 0.8 * 8.0)
     assert decision.sustained_probability == pytest.approx(0.05)
+
+
+def test_baskets_default_to_one_fast_profile(config, make_product):
+    config.pop("baskets", None)
+    engine = ScoreEngine(config)
+    product = make_product()
+    overrides = {"items": {product.product_id: {"target_capital": 5000}}}
+
+    assert list(engine.baskets) == ["fast"]
+    assert engine.default_basket == "fast"
+    ranked = rank_one(engine, product, overrides=overrides)
+    together = engine.rank_all(
+        BazaarSnapshot(product_id_ts(), NOW, {product.product_id: product}),
+        pd.DataFrame(),
+        overrides,
+        MayorState((), (), "test"),
+        [product.product_id],
+        NOW,
+    )
+    assert [(score.item_id, score.side, score.score) for score in ranked] == [
+        (score.item_id, score.side, score.score) for score in together["fast"]
+    ]
+
+
+def test_configured_baskets_rank_separately_and_share_metrics(config, make_product):
+    engine = ScoreEngine(config)
+    product = make_product()
+    snapshot = BazaarSnapshot(product_id_ts(), NOW, {product.product_id: product})
+
+    results = engine.rank_all(snapshot, pd.DataFrame(), {}, MayorState((), (), "test"), [product.product_id], NOW)
+
+    assert set(results) == {"fast", "medium", "long"}
+    for name, scores in results.items():
+        assert scores
+        assert {score.basket for score in scores} == {name}
+    # Rules and metrics are built once and shared, so the same item sees one history read.
+    assert results["fast"][0].metrics == results["long"][0].metrics
+
+
+def test_basket_weights_must_sum_to_one(config):
+    config["baskets"] = {"broken": {"weights": {"margin": 1.0}}}
+
+    with pytest.raises(ValueError, match="must sum to 1.0"):
+        ScoreEngine(config)
+
+
+def test_only_a_basket_that_opts_in_gates_on_persistence(config, make_product):
+    config["baskets"] = {
+        "fast": {"label": "Fast", "horizon": "minutes"},
+        "long": {
+            "label": "Long",
+            "horizon": "days",
+            "decisions": {"gate_on_sustained": True, "max_adjustment": 10.0},
+        },
+    }
+    engine = ScoreEngine(config)
+    product = make_product()
+    snapshot = BazaarSnapshot(product_id_ts(), NOW, {product.product_id: product})
+    overrides = {"items": {product.product_id: {"target_capital": 5000}}}
+    results = engine.rank_all(snapshot, pd.DataFrame(), overrides, MayorState((), (), "test"), [product.product_id], NOW)
+    # Confident about direction, dubious that the move lasts.
+    decision = Decision("demand_spike", 0.5, 0.05, 0.9, 0.9, "model", "test")
+
+    engine.apply_decisions(results["fast"], {product.product_id: decision})
+    engine.apply_decisions(results["long"], {product.product_id: decision})
+
+    fast_buy = next(score for score in results["fast"] if score.side == "BUY")
+    long_buy = next(score for score in results["long"] if score.side == "BUY")
+    assert fast_buy.decision_adjustment == pytest.approx(0.5 * 0.9 * 8.0)
+    assert long_buy.decision_adjustment == 0.0
+    assert "decision_low_confidence_fallback" in long_buy.warnings
 
 
 def test_candidate_ids_include_the_full_market_without_a_cap(config, make_product, make_snapshot):

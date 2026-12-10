@@ -70,6 +70,8 @@ class WebDashboard:
         self.runner: web.AppRunner | None = None
         self._payload: dict[str, Any] | None = None
         self._scores: list[FlipScore] = []
+        self._baskets: dict[str, list[FlipScore]] = {}
+        self._default_basket = "fast"
         self._startup_error: str | None = None
         self._last_source_ts_ms: int | None = None
         self._last_source_change = 0.0
@@ -142,10 +144,14 @@ class WebDashboard:
         history_rows: int,
         alerts: list[Any],
         error: str | None = None,
+        baskets: dict[str, list[FlipScore]] | None = None,
     ) -> None:
         now = datetime.now(timezone.utc)
         observed_at = time.monotonic()
         self._scores = scores
+        if baskets:
+            self._baskets = baskets
+            self._default_basket = next(iter(baskets))
         source_age = max(0.0, (now.timestamp() * 1000 - snapshot.source_ts_ms) / 1000)
         fetch_age = max(0.0, (now - snapshot.fetched_at).total_seconds())
         self._observe_snapshot(snapshot.source_ts_ms, observed_at, source_age)
@@ -170,11 +176,11 @@ class WebDashboard:
         min_score = float(self.config["market"]["min_score"])
         eligible_items = {score.item_id for score in scores if score.eligible and score.score >= min_score}
         limit = int(self.config["app"].get("display_top_n", 10))
-        buy = [_score_payload(score) for score in self._top(scores, "BUY", limit, min_score=min_score)]
-        sell = [_score_payload(score) for score in self._top(scores, "SELL", limit, min_score=min_score)]
-        recommendations = [
-            _score_payload(score) for score in self._recommendations(scores, limit, min_score=min_score)
-        ]
+        basket_payload = self._basket_payloads(limit, min_score)
+        default = basket_payload[self._default_basket]
+        buy = default["buy"]
+        sell = default["sell"]
+        recommendations = default["recommendations"]
         alert_lines = [
             f"{alert.side} {alert.item_id}: {alert.kind} {alert.my_price:,.2f} -> {alert.new_best_price:,.2f}"
             for alert in alerts
@@ -203,10 +209,45 @@ class WebDashboard:
             "buy": buy,
             "sell": sell,
             "recommendations": recommendations,
+            "baskets": basket_payload,
+            "default_basket": self._default_basket,
             "alerts": alert_lines,
             "config": self._editable_config(),
             "server_time": now.isoformat(),
         }
+
+    def _basket_payloads(
+        self,
+        limit: int,
+        min_score: float,
+        sort_by: str = "score",
+        direction: str = "desc",
+    ) -> dict[str, dict[str, Any]]:
+        baskets = self._baskets or {self._default_basket: self._scores}
+        specs = self.config.get("baskets") if isinstance(self.config.get("baskets"), dict) else {}
+        payloads: dict[str, dict[str, Any]] = {}
+        for name, scores in baskets.items():
+            spec = specs.get(name) if isinstance(specs.get(name), dict) else {}
+            payloads[name] = {
+                "label": str(spec.get("label") or name.title()),
+                "horizon": str(spec.get("horizon") or ""),
+                "eligible_items": len({score.item_id for score in scores if score.eligible and score.score >= min_score}),
+                "buy": [
+                    _score_payload(score)
+                    for score in self._top(scores, "BUY", limit, sort_by, direction, min_score)
+                ],
+                "sell": [
+                    _score_payload(score)
+                    for score in self._top(scores, "SELL", limit, sort_by, direction, min_score)
+                ],
+                "recommendations": [
+                    _score_payload(score)
+                    for score in self._recommendations(scores, limit, sort_by, direction, min_score)
+                ],
+            }
+        if self._default_basket not in payloads and payloads:
+            self._default_basket = next(iter(payloads))
+        return payloads
 
     def _state_payload(self, sort_by: str = "score", direction: str = "desc") -> dict[str, Any]:
         if self._payload is not None:
@@ -214,22 +255,14 @@ class WebDashboard:
                 return self._payload
             limit = int(self.config["app"].get("display_top_n", 10))
             min_score = float(self.config["market"]["min_score"])
+            basket_payload = self._basket_payloads(limit, min_score, sort_by, direction)
+            default = basket_payload[self._default_basket]
             return {
                 **self._payload,
-                "buy": [
-                    _score_payload(score)
-                    for score in self._top(self._scores, "BUY", limit, sort_by, direction, min_score)
-                ],
-                "sell": [
-                    _score_payload(score)
-                    for score in self._top(self._scores, "SELL", limit, sort_by, direction, min_score)
-                ],
-                "recommendations": [
-                    _score_payload(score)
-                    for score in self._recommendations(
-                        self._scores, limit, sort_by, direction, min_score
-                    )
-                ],
+                "buy": default["buy"],
+                "sell": default["sell"],
+                "recommendations": default["recommendations"],
+                "baskets": basket_payload,
             }
         return {
             "status": {
@@ -254,6 +287,8 @@ class WebDashboard:
             "buy": [],
             "sell": [],
             "recommendations": [],
+            "baskets": {},
+            "default_basket": self._default_basket,
             "alerts": [],
             "config": self._editable_config(),
             "server_time": datetime.now(timezone.utc).isoformat(),

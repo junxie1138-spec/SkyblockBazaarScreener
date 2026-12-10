@@ -128,12 +128,13 @@ class Dashboard:
         history_rows: int,
         alerts: list[Any],
         error: str | None = None,
+        baskets: dict[str, list[FlipScore]] | None = None,
     ) -> None:
         self._last_alerts = [
             f"{alert.side} {alert.item_id}: {alert.kind} {alert.my_price:,.0f} -> {alert.new_best_price:,.0f}"
             for alert in alerts
         ][-8:]
-        renderable = self.render(snapshot, scores, mayor_state, decision_status, history_rows, error)
+        renderable = self.render(snapshot, scores, mayor_state, decision_status, history_rows, error, baskets)
         if self.live is not None:
             self.live.update(renderable, refresh=True)
         else:
@@ -147,6 +148,7 @@ class Dashboard:
         decision_status: str,
         history_rows: int,
         error: str | None = None,
+        baskets: dict[str, list[FlipScore]] | None = None,
     ):
         now = datetime.now(timezone.utc)
         observed_at = time.monotonic()
@@ -248,7 +250,37 @@ class Dashboard:
             title="Trade recommendations",
             border_style="blue",
         )
-        return Group(Panel(status, title="Status", border_style="blue"), score_panels, recommendation_panel, alert_panels)
+        parts: list[Any] = [Panel(status, title="Status", border_style="blue"), score_panels]
+        if baskets and len(baskets) > 1:
+            parts.append(Panel(self._basket_table(baskets), title="Baskets", border_style="green"))
+        parts.extend([recommendation_panel, alert_panels])
+        return Group(*parts)
+
+    def _basket_table(self, baskets: dict[str, list[FlipScore]]) -> Table:
+        """One compact block per horizon so the terminal shows all three boards at once."""
+        table = Table(box=box.SIMPLE_HEAD, expand=True, show_edge=False)
+        table.add_column("Basket")
+        table.add_column("Side")
+        table.add_column("Item", overflow="ellipsis", max_width=24)
+        table.add_column("Score", justify="right")
+        table.add_column("Turnover", justify="right")
+        table.add_column("Eligible", justify="right")
+        for name, scores in baskets.items():
+            eligible = sum(1 for score in scores if score.eligible)
+            top = self._top_recommendations(scores)[:3]
+            if not top:
+                table.add_row(name, "-", "no eligible items", "-", "-", str(eligible))
+                continue
+            for index, score in enumerate(top):
+                table.add_row(
+                    name if index == 0 else "",
+                    score.side,
+                    Text(score.display_name, overflow="ellipsis"),
+                    _score_text(score.score),
+                    _minutes(score.turnover_minutes),
+                    str(eligible) if index == 0 else "",
+                )
+        return table
 
     def _score_table(self, scores: list[FlipScore], side: Side) -> Table:
         table = Table(box=box.SIMPLE_HEAD, expand=True, show_edge=False)
@@ -270,8 +302,12 @@ class Dashboard:
             return table
         for score in top:
             warning = ""
-            if score.warnings:
-                warning = f" {score.warnings[0]}"
+            # Decision gating notes have their own panel below; keep the score table to
+            # liquidity/velocity warnings so rows do not wrap over their neighbours.
+            for note in score.warnings:
+                if not note.startswith("decision_"):
+                    warning = f" {note}"
+                    break
             table.add_row(
                 Text(score.display_name + warning, overflow="ellipsis"),
                 _score_text(score.score),
