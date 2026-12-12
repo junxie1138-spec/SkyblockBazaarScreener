@@ -165,7 +165,9 @@ class Dashboard:
         status.append(f" | history_rows={history_rows:,}")
         min_baseline = self.config["filters"]["min_baseline_points"]
         baseline_by_item = {score.item_id: score.metrics.baseline_points for score in scores}
-        warming = sum(baseline_by_item.get(item_id, 0) < min_baseline for item_id in snapshot.products)
+        # Bookless products can never warm; counting them pinned the whole market on "warming".
+        book_items = [item_id for item_id, product in snapshot.products.items() if product.has_book]
+        warming = sum(baseline_by_item.get(item_id, 0) < min_baseline for item_id in book_items)
         market_items = len(snapshot.products)
         baseline_status = "waiting" if market_items == 0 else "ready" if warming == 0 else "warming"
         status.append(f" | warming={warming}/{market_items}")
@@ -176,7 +178,7 @@ class Dashboard:
         remaining_snapshots = max(
             0,
             max(
-                (min_baseline - baseline_by_item.get(item_id, 0) for item_id in snapshot.products),
+                (min_baseline - baseline_by_item.get(item_id, 0) for item_id in book_items),
                 default=0,
             ),
         )

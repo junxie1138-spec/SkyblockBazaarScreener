@@ -9,6 +9,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from aiohttp import ContentTypeError, web
 
@@ -116,6 +117,11 @@ class WebDashboard:
     async def _localhost_only(self, request: web.Request, handler: Any) -> web.StreamResponse:
         if request.url.host not in {"127.0.0.1", "localhost", "::1"}:
             raise web.HTTPForbidden(text="Local access only")
+        origin = request.headers.get("Origin")
+        if origin and urlsplit(origin).hostname not in {"127.0.0.1", "localhost", "::1"}:
+            raise web.HTTPForbidden(text="Local access only")
+        if request.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none"):
+            raise web.HTTPForbidden(text="Local access only")
         return await handler(request)
 
     async def _index(self, request: web.Request) -> web.FileResponse:
@@ -208,10 +214,12 @@ class WebDashboard:
         min_baseline = int(self.config["filters"]["min_baseline_points"])
         baseline_by_item = {score.item_id: score.metrics.baseline_points for score in scores}
         market_items = len(snapshot.products)
-        warming = sum(baseline_by_item.get(item_id, 0) < min_baseline for item_id in snapshot.products)
+        # Bookless products can never warm; counting them pinned the whole market on "warming".
+        book_items = [item_id for item_id, product in snapshot.products.items() if product.has_book]
+        warming = sum(baseline_by_item.get(item_id, 0) < min_baseline for item_id in book_items)
         remaining_snapshots = max(
             0,
-            max((min_baseline - baseline_by_item.get(item_id, 0) for item_id in snapshot.products), default=0),
+            max((min_baseline - baseline_by_item.get(item_id, 0) for item_id in book_items), default=0),
         )
         if market_items == 0:
             baseline_status = "waiting"

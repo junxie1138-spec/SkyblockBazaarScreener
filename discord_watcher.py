@@ -255,7 +255,10 @@ class OutbidWatcher:
             try:
                 delivered = await self.notifier.send(alert)
                 if self.notifier.enabled and not delivered:
+                    # Do not let a failed send hide the alert for a whole cooldown.
+                    self.state[(alert.item_id, alert.side)].last_sent = 0.0
                     logger.warning("Discord alert was not delivered for %s %s", alert.item_id, alert.side)
             except Exception as exc:
+                self.state[(alert.item_id, alert.side)].last_sent = 0.0
                 logger.warning("Discord alert failed for %s %s: %s", alert.item_id, alert.side, type(exc).__name__)
         return alerts

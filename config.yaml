@@ -51,7 +51,7 @@ baskets:
       momentum: 0.09
     market:
       # Bigger tickets, and a slower exit is allowed to be worth the wait.
-      principal: 30000000
+      principal: 8000000
       min_volume_24h: 800
       max_spread_pct: 0.35
     scoring:
@@ -146,7 +146,6 @@ scoring:
   volatility_penalty: 10
   competition_penalty: 8
   low_volume_penalty: 8
-  decision_max_adjustment: 8.0
   deterministic_patch_max_adjustment: 5.0
   # UTC hourly player-activity multipliers; replaced partially by real history when available.
   hourly_activity_multipliers: [0.75, 0.65, 0.55, 0.50, 0.48, 0.52, 0.62, 0.75, 0.90, 1.00, 1.10, 1.20, 1.30, 1.35, 1.30, 1.25, 1.20, 1.15, 1.10, 1.05, 1.00, 0.95, 0.90, 0.82]
@@ -204,7 +203,6 @@ decisions:
   # Jev and laya-serve both expose POST /v1/systemone.
   endpoint: /v1/systemone
   # Laya local checkpoints must already exist locally; no implicit downloads.
-  laya_module: laya
   laya_checkpoint: "${LAYA_CHECKPOINT:-}"
 
 discord:

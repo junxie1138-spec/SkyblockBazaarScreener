@@ -63,15 +63,22 @@ class ProductSnapshot:
             return None
         return (self.best_ask - self.best_bid) / self.best_bid
 
+    @property
+    def has_book(self) -> bool:
+        """True when both sides exist and the book is not crossed."""
+        return (
+            self.best_bid is not None
+            and self.best_ask is not None
+            and self.best_bid > 0
+            and self.best_ask >= self.best_bid
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class BazaarSnapshot:
     source_ts_ms: int
     fetched_at: datetime
     products: dict[str, ProductSnapshot]
-
-    def age_seconds(self, now: datetime | None = None) -> float:
-        return ((now or datetime.now(timezone.utc)) - self.fetched_at).total_seconds()
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,6 +310,12 @@ class HistoryRepository:
         self.path = Path(self.config["database_path"])
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
+        # The scoring window is loaded once and then appended incrementally. Reading the
+        # whole 72h market from SQLite on every poll costs tens of seconds and ~1 GB of RAM.
+        self._cache: pd.DataFrame | None = None
+        self._cache_cutoff_ms = 0
+        self._cache_max_ts_ms = 0
+        self._cache_ids: set[str] = set()
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -404,20 +417,55 @@ class HistoryRepository:
         with self._connect() as connection:
             return int(connection.execute("SELECT COALESCE(MAX(source_ts_ms), 0) FROM market_history").fetchone()[0])
 
-    async def frame(self, product_ids: list[str], lookback_hours: float) -> pd.DataFrame:
+    async def frame(self, product_ids: list[str] | None, lookback_hours: float) -> pd.DataFrame:
+        """Rows for the requested products; None means the whole cached window.
+
+        The returned frame is the repository's live cache: callers must not mutate it.
+        """
         return await asyncio.to_thread(self._frame_sync, product_ids, lookback_hours)
 
-    def _frame_sync(self, product_ids: list[str], lookback_hours: float) -> pd.DataFrame:
-        if not product_ids:
-            return pd.DataFrame(columns=HISTORY_COLUMNS)
+    def _frame_sync(self, product_ids: list[str] | None, lookback_hours: float) -> pd.DataFrame:
+        if product_ids is not None and not product_ids:
+            return self._empty_history()
         cutoff = int((time.time() - lookback_hours * 3600) * 1000)
-        placeholders = ",".join("?" for _ in product_ids)
-        query = (
-            f"SELECT * FROM market_history WHERE source_ts_ms >= ? AND product_id IN ({placeholders}) "
-            "ORDER BY product_id, source_ts_ms"
-        )
+        self._refresh_cache(cutoff)
+        frame = self._cache if self._cache is not None else self._empty_history()
+        if product_ids is not None and not frame.empty:
+            wanted = set(product_ids)
+            if not wanted.issuperset(self._cache_ids):
+                frame = frame.loc[frame["product_id"].isin(wanted)]
+        return frame
+
+    @staticmethod
+    def _empty_history() -> pd.DataFrame:
+        return pd.DataFrame(columns=[*HISTORY_COLUMNS, "ts"])
+
+    def _refresh_cache(self, cutoff: int) -> None:
+        """Load the window once, then read only rows newer than the cache on each poll."""
+        if self._cache is None or cutoff < self._cache_cutoff_ms:
+            self._cache = self._read_history("source_ts_ms >= ?", cutoff)
+            self._cache_cutoff_ms = cutoff
+            self._cache_max_ts_ms = int(self._cache["source_ts_ms"].max()) if not self._cache.empty else 0
+            self._cache_ids = set(self._cache["product_id"]) if not self._cache.empty else set()
+            return
+        new_rows = self._read_history("source_ts_ms > ?", self._cache_max_ts_ms)
+        if not new_rows.empty:
+            self._cache = pd.concat([self._cache, new_rows], ignore_index=True, sort=False)
+            self._cache_max_ts_ms = int(new_rows["source_ts_ms"].max())
+            self._cache_ids.update(new_rows["product_id"])
+        # Drop old rows every ~10 minutes instead of copying the whole frame on every poll.
+        if self._cache_cutoff_ms < cutoff - 600_000:
+            self._cache = self._cache.loc[self._cache["source_ts_ms"] >= cutoff - 600_000].reset_index(drop=True)
+            self._cache_cutoff_ms = cutoff - 600_000
+            self._cache_ids = set(self._cache["product_id"])
+
+    def _read_history(self, where: str, value: int) -> pd.DataFrame:
         with self._connect() as connection:
-            frame = pd.read_sql_query(query, connection, params=[cutoff, *product_ids])
+            frame = pd.read_sql_query(
+                f"SELECT * FROM market_history WHERE {where} ORDER BY product_id, source_ts_ms",
+                connection,
+                params=[value],
+            )
         if not frame.empty:
             frame["ts"] = pd.to_datetime(frame["source_ts_ms"], unit="ms", utc=True)
         return frame
@@ -559,10 +607,11 @@ def merge_history(local: pd.DataFrame, external: pd.DataFrame) -> pd.DataFrame:
     if local.empty:
         return external.copy()
     if external.empty:
-        return local.copy()
+        return local
     combined = pd.concat([local, external], ignore_index=True, sort=False)
     if "source" not in combined:
         combined["source"] = "local"
     combined["source"] = combined["source"].fillna("local")
-    combined = combined.sort_values(["product_id", "ts", "source_ts_ms"])
-    return combined.drop_duplicates(["product_id", "ts"], keep="last").reset_index(drop=True)
+    # _metrics de-duplicates each product's rows by timestamp, so a global sort here would
+    # copy and sort the whole market every poll for no benefit.
+    return combined

@@ -92,3 +92,18 @@ async def test_history_deduplicates_records_and_exports_csv(config, make_product
     assert exported.iloc[0]["best_bid"] == 100.0
     assert exported.iloc[0]["best_ask"] == 110.0
     assert pd.notna(exported.iloc[0]["ts"])
+
+
+@pytest.mark.asyncio
+async def test_history_frame_cache_reads_only_new_rows(config, make_product, make_snapshot):
+    repo = HistoryRepository(config)
+    first = make_snapshot({"TEST_ITEM": make_product()})
+    assert await repo.record(first) == 1
+    assert len(await repo.frame(["TEST_ITEM"], 72)) == 1
+
+    second = make_snapshot({"TEST_ITEM": make_product()}, source_ts_ms=first.source_ts_ms + 60_000)
+    assert await repo.record(second) == 1
+    frame = await repo.frame(None, 72)
+
+    assert sorted(frame["source_ts_ms"]) == [first.source_ts_ms, second.source_ts_ms]
+    assert len(await repo.frame(["OTHER_ITEM"], 72)) == 0

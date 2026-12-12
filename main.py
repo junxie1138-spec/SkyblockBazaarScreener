@@ -100,6 +100,20 @@ def load_config(path: str | Path) -> dict[str, Any]:
 def _validate_config(config: dict[str, Any]) -> None:
     if not math.isclose(sum(float(value) for value in config["weights"].values()), 1.0, abs_tol=1e-6):
         raise ValueError("scoring weights must sum to 1.0")
+
+    def positive_scoring(scoring: dict[str, Any], label: str) -> None:
+        for key in (
+            "target_net_profit_per_unit",
+            "target_fill_rate_per_hour",
+            "target_depth_units",
+            "momentum_lookback_hours",
+            "momentum_scale_pct",
+            "floor_watch_loss_pct",
+        ):
+            if not math.isfinite(float(scoring[key])) or float(scoring[key]) <= 0:
+                raise ValueError(f"{label}.{key} must be greater than 0")
+
+    positive_scoring(config["scoring"], "scoring")
     for name, spec in (config.get("baskets") or {}).items():
         if not isinstance(spec, dict):
             raise ValueError(f"baskets.{name} must be an object")
@@ -114,6 +128,8 @@ def _validate_config(config: dict[str, Any]) -> None:
             raise ValueError(f"baskets.{name}.market.principal is outside its allowed range")
         if float(market["min_flip_roi_pct"]) < 0:
             raise ValueError(f"baskets.{name}.market.min_flip_roi_pct is outside its allowed range")
+        basket_scoring = spec.get("scoring") if isinstance(spec.get("scoring"), dict) else {}
+        positive_scoring({**config["scoring"], **basket_scoring}, f"baskets.{name}.scoring")
 
     def number(section: str, key: str, minimum: float, maximum: float | None = None) -> float:
         value = float(config[section][key])
@@ -149,6 +165,10 @@ def _validate_config(config: dict[str, Any]) -> None:
         raise ValueError("decisions.medium_confidence must be <= high_confidence")
     if config["decisions"]["provider"] not in ("jev", "laya_http", "laya_local", "disabled"):
         raise ValueError("unsupported decisions.provider")
+    if int(config["decisions"].get("concurrency", 1)) < 1:
+        raise ValueError("decisions.concurrency must be at least 1")
+    if float(config["decisions"].get("max_items_per_tick", 0)) < 0:
+        raise ValueError("decisions.max_items_per_tick must be at least 0")
     multipliers = config["scoring"]["hourly_activity_multipliers"]
     if not isinstance(multipliers, list) or len(multipliers) != 24 or any(float(value) <= 0 for value in multipliers):
         raise ValueError("scoring.hourly_activity_multipliers must contain 24 positive values")
@@ -525,8 +545,14 @@ class BazaarApp:
         candidate_ids = self.engine.candidate_ids(snapshot)
         watchlist_ids = {item.item_id for item in self.watchlist if item.enabled}
         candidate_ids = list(dict.fromkeys([*candidate_ids, *sorted(watchlist_ids.intersection(snapshot.products))]))
-        await self._refresh_external_history(candidate_ids)
-        local_history = await self.repo.frame(candidate_ids, self.config["history"]["lookback_hours"])
+        # Warm external history for the previous poll's best items, not the alphabetical first.
+        ranked_ids = [
+            score.item_id
+            for score in sorted(self.last_scores, key=lambda score: score.score, reverse=True)
+            if score.eligible and score.item_id in snapshot.products
+        ]
+        await self._refresh_external_history([*ranked_ids, *candidate_ids])
+        local_history = await self.repo.frame(None, self.config["history"]["lookback_hours"])
         external_frames = [frame for item_id, frame in self.external_cache.items() if item_id in candidate_ids and not frame.empty]
         history = merge_history(local_history, pd.concat(external_frames, ignore_index=True, sort=False) if external_frames else pd.DataFrame())
         # Scoring is pure CPU work over the whole market and long enough to stall the event
@@ -616,6 +642,7 @@ class BazaarApp:
                 logger.info("Exported %s history rows to %s", count, export_csv)
             return
         while not stop_event.is_set():
+            started = time.monotonic()
             try:
                 await self.poll_once()
             except Exception as exc:
@@ -644,8 +671,13 @@ class BazaarApp:
                         )
                     else:
                         self.web_dashboard.set_error(self.last_error)
+            # Keep the configured cadence even when a poll overruns; the old trailing sleep
+            # made the real interval poll_duration + interval and the ETA learned that number.
+            delay = max(0.0, float(self.config["app"]["poll_interval_seconds"]) - (time.monotonic() - started))
+            if delay <= 0:
+                continue
             try:
-                await asyncio.wait_for(stop_event.wait(), timeout=self.config["app"]["poll_interval_seconds"])
+                await asyncio.wait_for(stop_event.wait(), timeout=delay)
             except asyncio.TimeoutError:
                 pass
 
@@ -701,7 +733,7 @@ def main() -> int:
     except KeyboardInterrupt:
         return 0
     except Exception as exc:
-        logger.error("Fatal error: %s", type(exc).__name__)
+        logger.error("Fatal error: %s: %s", type(exc).__name__, exc)
         return 1
 
 

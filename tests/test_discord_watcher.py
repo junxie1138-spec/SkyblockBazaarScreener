@@ -2,8 +2,34 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from data_ingestor import OrderLevel
 from discord_watcher import DiscordNotifier, OutbidWatcher, WatchItem
+
+
+class FailingNotifier:
+    enabled = True
+
+    async def send(self, alert):
+        return False
+
+
+@pytest.mark.asyncio
+async def test_failed_delivery_retries_instead_of_waiting_out_the_cooldown(config, make_product, make_snapshot):
+    product = make_product(
+        buy_summary=(
+            OrderLevel(101.0, 500, 5),
+            OrderLevel(99.0, 300, 3),
+        )
+    )
+    watcher = OutbidWatcher(config, FailingNotifier())
+    item = WatchItem(product.product_id, "BUY", 99.0, 10)
+    snapshot = make_snapshot({product.product_id: product})
+
+    assert len(await watcher.process(snapshot, [], [item])) == 1
+    assert watcher.state[(product.product_id, "BUY")].last_sent == 0.0
+    assert len(await watcher.process(snapshot, [], [item])) == 1
 
 
 def test_buy_outbid_alert_includes_depth_at_users_price(config, make_product, make_snapshot):

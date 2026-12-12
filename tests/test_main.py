@@ -194,7 +194,7 @@ async def test_running_app_edits_one_basket_without_touching_the_others(config, 
     assert app.engine.baskets["long"].market["min_volume_24h"] == 300
     saved = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert saved["baskets"]["long"]["market"]["principal"] == 250_000_000
-    assert saved["baskets"]["medium"]["market"]["principal"] == 30_000_000
+    assert saved["baskets"]["medium"]["market"]["principal"] == config["baskets"]["medium"]["market"]["principal"]
 
 
 def test_tracked_list_round_trips_and_tolerates_objects(tmp_path):
@@ -221,3 +221,15 @@ async def test_tracking_an_item_persists_and_toggles(config, tmp_path):
 
     assert await app.set_tracked("ENCHANTED_HONEYCOMB", False) == set()
     assert json.loads(path.read_text(encoding="utf-8")) == []
+
+
+def test_zero_concurrency_and_scoring_targets_are_rejected(config):
+    invalid = deepcopy(config)
+    invalid["decisions"]["concurrency"] = 0
+    with pytest.raises(ValueError, match="decisions.concurrency"):
+        _validate_config(invalid)
+
+    invalid = deepcopy(config)
+    invalid["scoring"]["target_depth_units"] = 0
+    with pytest.raises(ValueError, match="scoring.target_depth_units"):
+        _validate_config(invalid)

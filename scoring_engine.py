@@ -366,33 +366,56 @@ class ScoreEngine:
             current_volume_24h=min(product.buy_moving_week, product.sell_moving_week) / 7,
             activity_multiplier=float(self.scoring["hourly_activity_multipliers"][now.hour]),
         )
-        if history is None or history.empty:
+        if history is None or history.empty or "ts" not in history.columns:
             return metrics
-        supplied_volume = "volume_24h" in history.columns
-        frame = history.sort_values("ts").drop_duplicates("ts", keep="last").copy()
-        for column in ("best_bid", "best_ask"):
-            if column not in frame:
-                frame[column] = frame.get("buy_price" if column == "best_bid" else "sell_price", 0)
-            frame[column] = pd.to_numeric(frame[column], errors="coerce")
-        frame = frame.loc[(frame["best_bid"] > 0) & (frame["best_ask"] >= frame["best_bid"])]
-        if frame.empty:
-            return metrics
-        frame["spread"] = frame["best_ask"] - frame["best_bid"]
-        metrics.baseline_points = len(frame)
-        metrics.median_bid = float(frame["best_bid"].median())
-        metrics.median_ask = float(frame["best_ask"].median())
-        metrics.median_spread = float(frame["spread"].median())
-        metrics.mad_bid = float((frame["best_bid"] - metrics.median_bid).abs().median())
-        metrics.mad_ask = float((frame["best_ask"] - metrics.median_ask).abs().median())
-        metrics.mad_spread = float((frame["spread"] - metrics.median_spread).abs().median())
 
-        if "buy_moving_week" in frame:
-            frame["buy_moving_week"] = pd.to_numeric(frame["buy_moving_week"], errors="coerce").fillna(0)
-            frame["sell_moving_week"] = pd.to_numeric(frame["sell_moving_week"], errors="coerce").fillna(0)
-            frame["volume_24h"] = frame[["buy_moving_week", "sell_moving_week"]].min(axis=1) / 7
-            metrics.median_volume_24h = float(frame["volume_24h"].median())
-            recent_buy = self._recent_rate(frame, "buy_moving_week", metrics.buy_fill_rate)
-            recent_sell = self._recent_rate(frame, "sell_moving_week", metrics.sell_fill_rate)
+        ts_ns = history["ts"].astype("int64").to_numpy()
+        order = np.argsort(ts_ns, kind="stable")
+        ts_ns = ts_ns[order]
+        bid = self._numeric_column(history, "best_bid", "buy_price")[order]
+        ask = self._numeric_column(history, "best_ask", "sell_price")[order]
+        has_weeks = "buy_moving_week" in history.columns and "sell_moving_week" in history.columns
+        if has_weeks:
+            buy_week = self._numeric_column(history, "buy_moving_week", "")[order]
+            sell_week = self._numeric_column(history, "sell_moving_week", "")[order]
+
+        # Drop duplicate timestamps the way the merge intended: keep the newest row.
+        if len(ts_ns) > 1:
+            keep = np.empty(len(ts_ns), dtype=bool)
+            keep[:-1] = ts_ns[1:] != ts_ns[:-1]
+            keep[-1] = True
+            ts_ns, bid, ask = ts_ns[keep], bid[keep], ask[keep]
+            if has_weeks:
+                buy_week, sell_week = buy_week[keep], sell_week[keep]
+
+        valid = (bid > 0) & (ask >= bid)
+        if not valid.any():
+            return metrics
+        ts_ns, bid, ask = ts_ns[valid], bid[valid], ask[valid]
+        if has_weeks:
+            buy_week = np.nan_to_num(buy_week[valid], nan=0.0)
+            sell_week = np.nan_to_num(sell_week[valid], nan=0.0)
+
+        metrics.baseline_points = int(len(bid))
+        spread = ask - bid
+        metrics.median_bid = float(np.median(bid))
+        metrics.median_ask = float(np.median(ask))
+        metrics.median_spread = float(np.median(spread))
+        metrics.mad_bid = float(np.median(np.abs(bid - metrics.median_bid)))
+        metrics.mad_ask = float(np.median(np.abs(ask - metrics.median_ask)))
+        metrics.mad_spread = float(np.median(np.abs(spread - metrics.median_spread)))
+
+        if has_weeks:
+            metrics.median_volume_24h = float(np.median(np.minimum(buy_week, sell_week) / 7))
+            if metrics.median_volume_24h > 0:
+                metrics.volume_ratio = metrics.current_volume_24h / metrics.median_volume_24h
+
+            hours = ts_ns.astype(float) / 3_600_000_000_000
+            dt = np.diff(hours)
+            buy_rates, buy_valid = self._rate_series(dt, np.diff(buy_week), metrics.buy_fill_rate)
+            sell_rates, sell_valid = self._rate_series(dt, np.diff(sell_week), metrics.sell_fill_rate)
+            recent_buy = float(np.median(buy_rates)) if buy_valid.sum() >= 2 else None
+            recent_sell = float(np.median(sell_rates)) if sell_valid.sum() >= 2 else None
             metrics.recent_buy_fill_rate = recent_buy
             metrics.recent_sell_fill_rate = recent_sell
             blend = self.scoring["recent_velocity_blend"]
@@ -400,28 +423,28 @@ class ScoreEngine:
                 metrics.buy_fill_rate = (1 - blend) * metrics.buy_fill_rate + blend * recent_buy
             if recent_sell is not None:
                 metrics.sell_fill_rate = (1 - blend) * metrics.sell_fill_rate + blend * recent_sell
-        if supplied_volume and not frame["volume_24h"].dropna().empty:
-            supplied = float(frame["volume_24h"].dropna().iloc[-1])
-            if supplied > 0:
-                metrics.current_volume_24h = supplied
-                metrics.volume_source = "external_24h"
 
-        if metrics.median_volume_24h > 0:
-            metrics.volume_ratio = metrics.current_volume_24h / metrics.median_volume_24h
+            # Hourly activity is the flow per hour, not the level of the rolling weekly counter.
+            if len(ts_ns) >= 8 and (ts_ns[-1] - ts_ns[0]) / 1e9 >= 86400 and buy_valid.any():
+                end_hour = ((ts_ns[1:] // 3_600_000_000_000) % 24)[buy_valid]
+                overall = float(np.median(buy_rates))
+                this_hour = end_hour == now.hour
+                if overall > 0 and this_hour.any():
+                    historical = _clamp(float(np.median(buy_rates[this_hour])) / overall, 0.25, 2.5)
+                    configured = float(self.scoring["hourly_activity_multipliers"][now.hour])
+                    metrics.activity_multiplier = 0.5 * configured + 0.5 * historical
+                    metrics.activity_source = "history_blend"
 
-        first_mid = float((frame["best_bid"].iloc[0] + frame["best_ask"].iloc[0]) / 2)
+        lookback_ns = int(now.timestamp() * 1_000_000_000) - int(
+            float(self.scoring["momentum_lookback_hours"]) * 3_600_000_000_000
+        )
+        first_index = int(np.searchsorted(ts_ns, lookback_ns, side="left"))
+        if first_index >= len(ts_ns):
+            first_index = len(ts_ns) - 1
+        first_mid = float((bid[first_index] + ask[first_index]) / 2)
         if product.best_bid is not None and product.best_ask is not None and first_mid > 0:
             current_mid = (product.best_bid + product.best_ask) / 2
             metrics.momentum_pct = current_mid / first_mid - 1
-
-        if len(frame) >= 8 and (frame["ts"].max() - frame["ts"].min()).total_seconds() >= 86400:
-            hourly = frame.groupby(frame["ts"].dt.hour)["buy_moving_week"].median()
-            overall = float(frame["buy_moving_week"].median())
-            if overall > 0 and now.hour in hourly.index:
-                historical = _clamp(float(hourly.loc[now.hour]) / overall, 0.25, 2.5)
-                configured = float(self.scoring["hourly_activity_multipliers"][now.hour])
-                metrics.activity_multiplier = 0.5 * configured + 0.5 * historical
-                metrics.activity_source = "history_blend"
 
         if product.best_bid is not None:
             metrics.robust_z_bid = self._robust_z(product.best_bid, metrics.median_bid, metrics.mad_bid, max(abs(metrics.median_bid or 0) * 1e-6, 1e-9))
@@ -431,18 +454,23 @@ class ScoreEngine:
             metrics.robust_z_spread = self._robust_z(product.spread, metrics.median_spread, metrics.mad_spread, max(abs(metrics.median_spread or 0) * 0.01, (product.best_bid or 0) * 1e-6, 1e-9))
         return metrics
 
-    def _recent_rate(self, frame: pd.DataFrame, column: str, baseline: float) -> float | None:
-        if len(frame) < 3 or column not in frame:
-            return None
-        hours = frame["ts"].astype("int64").to_numpy(dtype=float) / 3_600_000_000_000
-        values = pd.to_numeric(frame[column], errors="coerce").fillna(0).to_numpy(dtype=float)
-        dt = np.diff(hours)
-        delta = np.diff(values)
+    @staticmethod
+    def _numeric_column(frame: pd.DataFrame, column: str, fallback: str) -> np.ndarray:
+        if column in frame.columns:
+            values = frame[column]
+        elif fallback and fallback in frame.columns:
+            values = frame[fallback]
+        else:
+            return np.zeros(len(frame), dtype=float)
+        array = values.to_numpy()
+        if array.dtype.kind not in "iuf":
+            array = pd.to_numeric(values, errors="coerce").to_numpy(dtype=float)
+        return array.astype(float, copy=False)
+
+    def _rate_series(self, dt: np.ndarray, delta: np.ndarray, baseline: float) -> tuple[np.ndarray, np.ndarray]:
         upper = max(baseline * self.filters["max_recent_velocity_multiplier"], 1.0)
         valid = (dt > 0) & (dt <= 6) & (delta >= 0) & (delta / np.maximum(dt, 1e-9) <= upper)
-        if valid.sum() < 2:
-            return None
-        return float(np.median(delta[valid] / dt[valid]))
+        return delta[valid] / dt[valid], valid
 
     @staticmethod
     def _robust_z(value: float, median: float | None, mad: float | None, floor: float) -> float:

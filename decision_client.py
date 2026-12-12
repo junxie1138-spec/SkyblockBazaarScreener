@@ -134,7 +134,8 @@ class DecisionClient:
         state = self.build_state(context)
         if not self.enabled or not self._available:
             return self._fallback(context, "provider_disabled" if not self.enabled else "provider_unavailable")
-        cache_key = json.dumps(state, sort_keys=True, separators=(",", ":"), default=str)
+        cache_state = {key: value for key, value in state.items() if key != "observed_at"}
+        cache_key = json.dumps(cache_state, sort_keys=True, separators=(",", ":"), default=str)
         cached = self._cache.get(cache_key)
         if cached and time.monotonic() - cached[0] <= self.settings["cache_ttl_seconds"]:
             return replace(cached[1], cached=True)
@@ -148,10 +149,11 @@ class DecisionClient:
             except Exception as exc:
                 logger.warning("Decision provider %s failed (%s); using deterministic fallback", self.provider, type(exc).__name__)
                 decision = self._fallback(context, "provider_unavailable")
-        self._cache[cache_key] = (time.monotonic(), decision)
-        if len(self._cache) > 512:
-            oldest = min(self._cache, key=lambda key: self._cache[key][0])
-            self._cache.pop(oldest, None)
+        if decision.mode == "model":
+            self._cache[cache_key] = (time.monotonic(), decision)
+            if len(self._cache) > 512:
+                oldest = min(self._cache, key=lambda key: self._cache[key][0])
+                self._cache.pop(oldest, None)
         return decision
 
     def build_state(self, context: dict[str, Any]) -> dict[str, Any]:

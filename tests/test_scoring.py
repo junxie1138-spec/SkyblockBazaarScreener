@@ -418,3 +418,58 @@ def test_candidate_ids_include_the_full_market_without_a_cap(config, make_produc
     assert len(selected) == 201
     assert set(selected) == set(products)
     assert selected == sorted(products)
+
+
+def test_hourly_activity_uses_flow_per_hour_not_the_weekly_counter(config, make_product):
+    engine = ScoreEngine(config)
+    product = make_product()
+    timestamps = pd.date_range(NOW - timedelta(hours=48), periods=49, freq="h", tz="UTC")
+    rates = [100.0 if timestamp.hour == NOW.hour else 400.0 for timestamp in timestamps[1:]]
+    values = [0.0]
+    for rate in rates:
+        values.append(values[-1] + rate)
+    history = pd.DataFrame(
+        {
+            "product_id": [product.product_id] * len(timestamps),
+            "ts": timestamps,
+            "best_bid": [100.0] * len(timestamps),
+            "best_ask": [110.0] * len(timestamps),
+            "buy_moving_week": values,
+            "sell_moving_week": values,
+        }
+    )
+
+    metrics = engine._metrics(product, history, NOW)
+
+    configured = float(config["scoring"]["hourly_activity_multipliers"][NOW.hour])
+    # The current hour flows at one quarter of the rest, so the historical ratio is 0.25.
+    assert metrics.activity_source == "history_blend"
+    assert metrics.activity_multiplier == pytest.approx(0.5 * configured + 0.5 * 0.25)
+
+
+def test_momentum_uses_the_configured_lookback(config, make_product):
+    config["scoring"]["momentum_lookback_hours"] = 24
+    engine = ScoreEngine(config)
+    product = make_product(
+        buy_summary=(OrderLevel(200.0, 500, 5),),
+        sell_summary=(OrderLevel(200.0, 500, 5),),
+        buy_price=200.0,
+        sell_price=200.0,
+    )
+    timestamps = pd.date_range(NOW - timedelta(hours=48), periods=49, freq="h", tz="UTC")
+    mids = [50.0] * 24 + [100.0] * 24 + [200.0]
+    history = pd.DataFrame(
+        {
+            "product_id": [product.product_id] * len(timestamps),
+            "ts": timestamps,
+            "best_bid": mids,
+            "best_ask": mids,
+            "buy_moving_week": [16800.0] * len(timestamps),
+            "sell_moving_week": [8400.0] * len(timestamps),
+        }
+    )
+
+    metrics = engine._metrics(product, history, NOW)
+
+    # 24h before NOW the mid was 100; the product is now at 200.
+    assert metrics.momentum_pct == pytest.approx(1.0)

@@ -63,18 +63,25 @@ not close Laya; close both windows when you are done.
 
 There is no port setting for the dashboard: it always binds
 `127.0.0.1:8080`, and a second copy will fail to start. The server is
-localhost-only; requests carrying another Host name are rejected.
+localhost-only: requests carrying another Host name are rejected, as are
+cross-site requests from other web pages.
 
 ### First results
 
-The first poll fills the dashboard. For roughly the first eight polls (about
-two to three minutes at the default 20-second interval) items are **warming**
-because the scorer needs baseline history. The status strip shows `Warming` and
-a `Full-market ETA` until every item has enough points. Rows can still appear
-during warm-up, but they carry a `baseline_warming` warning and have not been
-checked against their own price baseline yet, so wait for the ETA to reach
-`Ready` before trusting the scores. The history is stored in
-`data/bazaar_history.sqlite`, so later restarts usually skip the warm-up.
+The first poll loads up to 72 hours of stored history into memory, so on a
+large database it can take up to about a minute; later polls only read the new
+rows and are much faster. On a completely fresh install the first eight polls
+(about two to three minutes at the default 20-second interval) leave items
+**warming** because the scorer needs baseline history. The status strip shows
+`Warming` and a `Full-market ETA` until every tradeable item has enough points.
+Rows can still appear during warm-up, but they carry a `baseline_warming`
+warning and have not been checked against their own price baseline yet, so wait
+for the ETA to reach `Ready` before trusting the scores. The history is stored in
+`data/bazaar_history.sqlite`, so a restart with stored history is usually ready
+after the first poll.
+
+Products with no order book are not counted as warming or in the ETA, because
+they cannot be traded until one side appears.
 
 If the board stays empty after warming, thresholds are too tight. Lower
 **Minimum score** first, then **Minimum profit / flip**, and check that you are
@@ -99,7 +106,9 @@ looking at the board you meant to tune.
 ## The dashboard
 
 The page refreshes every two seconds; the market poll runs every 20 seconds by
-default. Everything is served from the machine running the screener.
+default. The poll is scheduled from the start of the previous one, so a slow
+poll shortens the wait instead of pushing the next poll back. Everything is
+served from the machine running the screener.
 
 ### Status strip
 
@@ -107,9 +116,9 @@ default. Everything is served from the machine running the screener.
 |---|---|
 | Market items | Products in the latest Hypixel snapshot. |
 | Eligible now | Items passing filters and scoring on the selected board. |
-| Warming | Items that do not yet have the required baseline points. |
-| Full-market ETA | Estimated time until every item has a baseline. |
-| Snapshot age | Age of Hypixel's `lastUpdated` timestamp. A snapshot older than 120 seconds is rejected and shown as a poll error. |
+| Warming | Items with an order book that do not yet have the required baseline points. |
+| Full-market ETA | Estimated time until every tradeable item has a baseline. |
+| Snapshot age | Age of Hypixel's `lastUpdated` timestamp, counted live. A snapshot older than 120 seconds is rejected and shown as a poll error. |
 | Decision engine | The configured provider (`laya_http`, `laya_local`, `jev`, or `off/deterministic`). This is configuration, not a health check. |
 
 `Live` means the last poll succeeded. `Poll error` means the last poll failed;
@@ -310,7 +319,7 @@ and `max_items_per_tick` under `decisions` in `config.yaml`.
 
 | Path | What it is |
 |---|---|
-| `data/bazaar_history.sqlite` | Local market history (WAL mode). 14-day retention, 72-hour lookback for scoring. Pruned every six hours. |
+| `data/bazaar_history.sqlite` | Local market history (WAL mode). 14-day retention, 72-hour lookback for scoring. Pruned every six hours. The 72-hour window is loaded once per run and kept in memory; later polls append only new rows. |
 | `data/eta_calibration.json` | Learned snapshot cadence used by the ETA display. |
 | `data/*.csv` | Exports you request with `--export-csv`; not written automatically. |
 | `config.yaml` | Source of truth for every setting. The dashboard edits it in place. |
@@ -320,9 +329,9 @@ and `max_items_per_tick` under `decisions` in `config.yaml`.
 | `models/` | Laya model cache; gitignored. |
 
 The Coflnet adapter fetches external price history for up to ten items every
-30 minutes (enabled watchlist items first, then top candidates). It improves
-momentum and baseline quality but is not required; if it is offline the
-screener logs a warning and uses local history.
+30 minutes (enabled watchlist items first, then the previous poll's best
+candidates). It improves momentum and baseline quality but is not required; if
+it is offline the screener logs a warning and uses local history.
 
 To reset history, stop the screener and delete
 `data/bazaar_history.sqlite`; the next start begins a fresh warm-up. Export the
@@ -374,7 +383,9 @@ file is logged and the previous overrides stay in effect.
 | `python main.py --log-level DEBUG` | Override `app.log_level` for this run. |
 
 `--once` still reads stored history, so after a normal run it can produce a
-full board immediately; on a completely fresh install it will be warming.
+full board immediately; on a completely fresh install it will be warming. The
+first load of a large history database can take up to about a minute, and that
+applies to `--once` and `--export-csv` too.
 
 ## Troubleshooting
 
@@ -382,9 +393,10 @@ full board immediately; on a completely fresh install it will be warming.
 |---|---|
 | `Fatal error: OSError` at startup | Port 8080 is taken. Close the other screener instance (`Get-NetTCPConnection -LocalPort 8080` or `netstat -ano | findstr :8080`). |
 | `start_all.cmd` says Laya did not become ready | `.venv-laya` is missing, the model is not available, or Laya crashed. Check the Laya window; install it per the Laya section, or start with `python main.py --web-dashboard` instead. |
+| First poll takes about a minute | Expected once per run: the 72-hour history window is loaded into memory. Later polls only read new rows. If every poll is slow, check the console and the database size. |
 | Laya warnings in the log every poll | Laya is unreachable but `decisions.enabled` is true. Start Laya, or set `decisions.enabled: false`. |
 | `Latest poll failed` / snapshot age grows | Network or Hypixel problem, rate limiting, or a snapshot older than 120 seconds. Check connectivity and system clock; retry. A Hypixel API key can be set with `HYPIXEL_API_KEY`. |
-| Warming never finishes | Polls are failing, so no new baseline points are stored. Check the console for poll errors. |
+| Warming never finishes | Polls are failing, so no new baseline points are stored. Check the console for poll errors. Products with no order book are excluded, so they no longer hold the status open. |
 | No eligible rows | Raise the principal or loosen `min_score`, `min_flip_roi_pct`, `min_volume_24h`, or `max_spread_pct`. Check that the active board is the one you edited. |
 | Discord stays silent | `discord.enabled` is false, the webhook env var was set after startup, no watchlist entry is enabled, or the move is inside `price_tolerance`. Look for `Discord alert failed` in the log. |
 | In-game bridge says the feed is offline | The screener is not running on 8080, or it was started after the bridge. Start the screener, then run `\py bazaar_alerts.py` again. |

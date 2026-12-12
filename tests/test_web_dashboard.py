@@ -330,3 +330,56 @@ def test_suggested_relist_price_steps_past_the_new_best():
     assert _suggest_price(SimpleNamespace(kind="UNDERCUT", new_best_price=1180.0)) == 1179.9
     assert _suggest_price(SimpleNamespace(kind="UNDERCUT", new_best_price=0.05)) == 0.1
     assert _suggest_price(SimpleNamespace(kind="OUTBID", new_best_price=0)) is None
+
+
+@pytest.mark.asyncio
+async def test_web_dashboard_warming_ignores_products_without_a_book(config, make_product):
+    _, dashboard = await start_dashboard(config)
+    try:
+        now = datetime.now(timezone.utc)
+        book = make_product(product_id="HAS_BOOK")
+        no_book = make_product(product_id="NO_BOOK", buy_summary=(), sell_summary=())
+        products = {book.product_id: book, no_book.product_id: no_book}
+        snapshot = BazaarSnapshot(int(now.timestamp() * 1000), now, products)
+        scores = ScoreEngine(config).rank(
+            snapshot,
+            pd.DataFrame(),
+            {},
+            MayorState((), (), "test"),
+            list(products),
+            now,
+        )
+        dashboard.update(snapshot, scores, MayorState((), (), "test"), "off/deterministic", 0, [])
+
+        base = f"http://127.0.0.1:{dashboard.port}"
+        async with ClientSession() as session:
+            async with session.get(f"{base}/api/state") as response:
+                payload = await response.json()
+
+        assert payload["status"]["market_items"] == 2
+        assert payload["status"]["warming_items"] == 1
+        assert payload["status"]["baseline"] == "warming"
+    finally:
+        await dashboard.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_dashboard_rejects_cross_site_origin(config):
+    _, dashboard = await start_dashboard(config)
+    try:
+        base = f"http://127.0.0.1:{dashboard.port}"
+        async with ClientSession() as session:
+            async with session.post(
+                f"{base}/api/tracked",
+                json={"item_id": "TEST_ITEM"},
+                headers={"Origin": "https://example.com"},
+            ) as response:
+                assert response.status == 403
+            async with session.post(
+                f"{base}/api/tracked",
+                json={"item_id": ""},
+                headers={"Origin": base},
+            ) as response:
+                assert response.status == 400
+    finally:
+        await dashboard.stop()

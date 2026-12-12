@@ -178,3 +178,26 @@ async def test_unavailable_provider_uses_deterministic_fallback(config, make_pro
 
     assert decision.mode == "fallback"
     assert decision.note == "provider_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_decision_cache_hits_across_polls(config, make_product):
+    config["decisions"].update(enabled=True, provider="laya_http")
+    client = DecisionClient(config)
+    calls = 0
+
+    async def fake_http(state):
+        nonlocal calls
+        calls += 1
+        return typed_answer()
+
+    client._http_decision = fake_http
+    context = make_context(make_product())
+    later = {**context, "now": context["now"].replace(hour=13)}
+
+    first = await client.evaluate(context)
+    second = await client.evaluate(later)
+
+    assert calls == 1
+    assert first.cached is False
+    assert second.cached is True

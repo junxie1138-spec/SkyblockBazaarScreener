@@ -11,6 +11,7 @@ const weightLabels = {
 
 const state = {
   data: null,
+  view: null,
   side: "ALL",
   basket: null,
   sort: "score",
@@ -98,6 +99,7 @@ function populateConfig(config, force = false) {
   form.elements.max_spread_pct.value = config.market.max_spread_pct * 100;
   unlimitedInput.checked = config.market.max_capital_per_item === null;
   maxCapitalInput.disabled = unlimitedInput.checked;
+  maxCapitalInput.required = !unlimitedInput.checked;
   maxCapitalInput.value = unlimitedInput.checked ? "" : config.market.max_capital_per_item;
   for (const key of Object.keys(weightLabels)) {
     form.elements[`weight_${key}`].value = Number((config.weights[key] * 100).toFixed(4));
@@ -203,7 +205,7 @@ function updateSortHeaders() {
   });
 }
 
-function renderStatus(status) {
+function renderStatus(status, serverTime) {
   byId("market-items").textContent = status.market_items.toLocaleString();
   byId("eligible-items").textContent = status.eligible_items.toLocaleString();
   byId("warming-items").textContent = `${status.warming_items.toLocaleString()} / ${status.market_items.toLocaleString()}`;
@@ -212,7 +214,11 @@ function renderStatus(status) {
     : status.baseline === "waiting"
       ? "Waiting for first poll"
       : `~${formatDuration(status.eta_seconds)}`;
-  byId("snapshot-age").textContent = formatDuration(status.source_age_seconds);
+  const serverMs = Date.parse(serverTime || "");
+  const ageSeconds = Number.isFinite(status.source_age_seconds) && Number.isFinite(serverMs)
+    ? status.source_age_seconds + (Date.now() - serverMs) / 1000
+    : status.source_age_seconds;
+  byId("snapshot-age").textContent = formatDuration(ageSeconds);
   byId("decision-engine").textContent = status.decisions;
   byId("results-subtitle").textContent = status.state === "waiting"
     ? "Waiting for the first market snapshot."
@@ -479,12 +485,13 @@ function activeBasket(data) {
 }
 
 function render(data) {
-  renderStatus(data.status);
+  renderStatus(data.status, data.server_time);
   const basket = activeBasket(data);
   renderBaskets(data);
   const view = basket
     ? { ...data, buy: basket.buy, sell: basket.sell, recommendations: basket.recommendations }
     : data;
+  state.view = view;
   renderOpportunities(view);
   renderRankList("buy-list", view.buy);
   renderRankList("sell-list", view.sell);
@@ -596,9 +603,7 @@ form.addEventListener("submit", async (event) => {
 
 unlimitedInput.addEventListener("change", () => {
   maxCapitalInput.disabled = unlimitedInput.checked;
-  if (!unlimitedInput.checked && !maxCapitalInput.value) {
-    maxCapitalInput.value = form.elements.target_capital_per_item.value;
-  }
+  maxCapitalInput.required = !unlimitedInput.checked;
 });
 
 byId("normalize-button").addEventListener("click", normalizeWeights);
@@ -619,7 +624,7 @@ principalInput.addEventListener("keydown", (event) => {
 });
 searchInput.addEventListener("input", () => {
   state.query = searchInput.value;
-  if (state.data) renderOpportunities(state.data);
+  if (state.view) renderOpportunities(state.view);
 });
 sortButtons.forEach((button) => {
   button.addEventListener("click", () => {
@@ -640,7 +645,7 @@ document.querySelectorAll("[data-side]").forEach((button) => {
     document.querySelectorAll("[data-side]").forEach((candidate) => {
       candidate.setAttribute("aria-pressed", String(candidate === button));
     });
-    if (state.data) renderOpportunities(state.data);
+    if (state.view) renderOpportunities(state.view);
   });
 });
 window.addEventListener("resize", updateTableHint);
