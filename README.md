@@ -50,8 +50,12 @@ The full start, which first launches the local Laya decision server and then
 the screener:
 
 ```bat
-start_all.cmd
+.\start_all.cmd
 ```
+
+PowerShell does not run programs from the current folder unless you prefix
+them with `.\`; in `cmd.exe` the plain `start_all.cmd` also works. You can also
+double-click the file in Explorer.
 
 `start_all.cmd` waits up to 60 seconds for Laya on <http://127.0.0.1:8000> and
 needs the `.venv-laya` environment. If Laya is not installed it opens an error
